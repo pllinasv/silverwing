@@ -1,0 +1,7 @@
+[package]
+name = "ds-tool"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ds-rom = { path = "../rom" }

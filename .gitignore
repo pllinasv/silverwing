@@ -1,0 +1,6 @@
+/target/
+# Nintendo data and personal saves never go into the repository
+*.nds
+*.sav
+/saves/
+/extracted/
