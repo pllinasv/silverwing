@@ -1,3 +1,7 @@
+mod boot;
+mod disasm;
+mod gba;
+
 use std::error::Error;
 use std::fs;
 use std::path::Path;
@@ -10,7 +14,10 @@ const USAGE: &str = "usage:
   ds-tool ls       <rom>              list files with their sizes
   ds-tool overlays <rom>              list code overlays
   ds-tool narc     <rom> <path>       list the members of an archive
-  ds-tool extract  <rom> <out-folder> write code, overlays and files";
+  ds-tool extract  <rom> <out-folder> write code, overlays and files
+  ds-tool disasm   <rom> <arm9|arm7|overlay:N> [hex-address] [count] [thumb]
+  ds-tool boot-check <rom>            run the game's startup code on our ARM9
+  ds-tool gba-test <file> <register>  run a GBA CPU test on our ARM7";
 
 type Run = Result<(), Box<dyn Error>>;
 
@@ -33,8 +40,35 @@ fn run(args: &[String]) -> Run {
         ["overlays", rom] => overlays(&load(rom)?),
         ["narc", rom, path] => archive(&load(rom)?, path),
         ["extract", rom, out] => extract(&load(rom)?, Path::new(out)),
+        ["disasm", rom, region, ref rest @ ..] => disassemble(&load(rom)?, region, rest),
+        ["boot-check", rom] => boot::run(&load(rom)?),
+        ["gba-test", file, register] => {
+            let register = register
+                .parse()
+                .ok()
+                .filter(|&r| r < 15)
+                .ok_or("the register must be a number from 0 to 14")?;
+            gba::run(fs::read(file)?, register)
+        }
         _ => Err(USAGE.into()),
     }
+}
+
+/// Optional arguments: a start address, a line count and the word `thumb`.
+fn disassemble(rom: &Rom, region: &str, rest: &[&str]) -> Run {
+    let thumb = rest.contains(&"thumb");
+    let mut values = rest.iter().filter(|&&a| a != "thumb");
+    let from = values
+        .next()
+        .map(|a| u32::from_str_radix(a.trim_start_matches("0x"), 16))
+        .transpose()
+        .map_err(|_| "the address must be hexadecimal")?;
+    let count = values
+        .next()
+        .map(|a| a.parse())
+        .transpose()
+        .map_err(|_| "the count must be a number")?;
+    disasm::run(rom, region, from, count.unwrap_or(32), thumb)
 }
 
 fn load(path: &str) -> Result<Rom, Box<dyn Error>> {

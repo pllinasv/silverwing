@@ -4,3 +4,5 @@
 *.sav
 /saves/
 /extracted/
+# Downloaded test programs
+/test-roms/
