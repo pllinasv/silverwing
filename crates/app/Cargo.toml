@@ -1,0 +1,10 @@
+[package]
+name = "soulsilver"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ds-arm = { path = "../arm" }
+ds-nds = { path = "../nds" }
+ds-rom = { path = "../rom" }
+eframe = "0.31"

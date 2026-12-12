@@ -1,0 +1,113 @@
+//! `ds-tool shot`: run the machine without a window and save both screens.
+
+use std::path::Path;
+use std::time::Instant;
+
+use ds_nds::{key, Nds, ARM7, ARM9, SCREEN_HEIGHT, SCREEN_WIDTH};
+use ds_rom::Rom;
+
+pub fn run(
+    rom: &Rom,
+    frames: u32,
+    out: &Path,
+    buttons: &[&str],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut keys = 0;
+    for name in buttons {
+        keys |= match *name {
+            "a" => key::A,
+            "b" => key::B,
+            "start" => key::START,
+            "up" => key::UP,
+            "down" => key::DOWN,
+            "left" => key::LEFT,
+            "right" => key::RIGHT,
+            other => return Err(format!("unknown button {other}").into()),
+        };
+    }
+
+    let mut nds = Nds::boot(rom)?;
+    nds.set_keys(keys);
+    let started = Instant::now();
+    for _ in 0..frames {
+        nds.run_frame();
+    }
+    let seconds = started.elapsed().as_secs_f64();
+
+    let mut pixels = nds.screen_top().to_vec();
+    pixels.extend_from_slice(nds.screen_bottom());
+    std::fs::write(out, png(&pixels, SCREEN_WIDTH, SCREEN_HEIGHT * 2))?;
+
+    println!(
+        "{frames} frames in {seconds:.2} s ({:.0} per second)",
+        f64::from(frames) / seconds.max(1e-9)
+    );
+    for (name, c) in [("ARM9", ARM9), ("ARM7", ARM7)] {
+        let cpu = &nds.cpu[c];
+        let state = if cpu.halted { " (waiting)" } else { "" };
+        println!("{name} at {:08X}{state}", cpu.pc());
+        if let Some((address, opcode)) = cpu.last_undefined {
+            println!("  undefined instruction {opcode:08X} at {address:08X}");
+        }
+    }
+    if let Some((c, number)) = nds.mem.unknown_swi {
+        println!("missing BIOS function {number:#X} on processor {c}");
+    }
+    Ok(())
+}
+
+/// An uncompressed PNG, enough for a screenshot.
+fn png(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((width * 3 + 1) * height);
+    for row in pixels.chunks(width).take(height) {
+        raw.push(0); // no filter
+        for pixel in row {
+            raw.extend_from_slice(&pixel.to_le_bytes()[..3]);
+        }
+    }
+    // A zlib stream of stored blocks, followed by its Adler-32 checksum.
+    let mut zlib = vec![0x78, 0x01];
+    let mut blocks = raw.chunks(0xFFFF).peekable();
+    while let Some(block) = blocks.next() {
+        zlib.push(u8::from(blocks.peek().is_none()));
+        let len = block.len() as u16;
+        zlib.extend_from_slice(&len.to_le_bytes());
+        zlib.extend_from_slice(&(!len).to_le_bytes());
+        zlib.extend_from_slice(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &byte in &raw {
+        a = (a + u32::from(byte)) % 65521;
+        b = (b + a) % 65521;
+    }
+    zlib.extend_from_slice(&(b << 16 | a).to_be_bytes());
+
+    let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut chunk = |kind: &[u8], data: &[u8]| {
+        file.extend_from_slice(&(data.len() as u32).to_be_bytes());
+        let start = file.len();
+        file.extend_from_slice(kind);
+        file.extend_from_slice(data);
+        let crc = crc32(&file[start..]);
+        file.extend_from_slice(&crc.to_be_bytes());
+    };
+    let mut header = Vec::new();
+    header.extend_from_slice(&(width as u32).to_be_bytes());
+    header.extend_from_slice(&(height as u32).to_be_bytes());
+    header.extend_from_slice(&[8, 2, 0, 0, 0]); // 8 bit RGB
+    chunk(b"IHDR", &header);
+    chunk(b"IDAT", &zlib);
+    chunk(b"IEND", &[]);
+    file
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = !0u32;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            crc = (crc >> 1) ^ (0xEDB8_8320 & (crc & 1).wrapping_neg());
+        }
+    }
+    !crc
+}

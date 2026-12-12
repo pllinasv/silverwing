@@ -1,0 +1,8 @@
+[package]
+name = "ds-nds"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ds-arm = { path = "../arm" }
+ds-rom = { path = "../rom" }

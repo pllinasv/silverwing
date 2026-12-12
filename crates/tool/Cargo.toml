@@ -5,4 +5,5 @@ edition.workspace = true
 
 [dependencies]
 ds-arm = { path = "../arm" }
+ds-nds = { path = "../nds" }
 ds-rom = { path = "../rom" }

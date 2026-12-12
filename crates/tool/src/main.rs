@@ -1,6 +1,7 @@
 mod boot;
 mod disasm;
 mod gba;
+mod shot;
 
 use std::error::Error;
 use std::fs;
@@ -17,7 +18,9 @@ const USAGE: &str = "usage:
   ds-tool extract  <rom> <out-folder> write code, overlays and files
   ds-tool disasm   <rom> <arm9|arm7|overlay:N> [hex-address] [count] [thumb]
   ds-tool boot-check <rom>            run the game's startup code on our ARM9
-  ds-tool gba-test <file> <register>  run a GBA CPU test on our ARM7";
+  ds-tool gba-test <file> <register>  run a GBA CPU test on our ARM7
+  ds-tool shot     <rom|demo> <frames> <out.png> [buttons]
+                                      run the machine and save both screens";
 
 type Run = Result<(), Box<dyn Error>>;
 
@@ -49,6 +52,17 @@ fn run(args: &[String]) -> Run {
                 .filter(|&r| r < 15)
                 .ok_or("the register must be a number from 0 to 14")?;
             gba::run(fs::read(file)?, register)
+        }
+        ["shot", rom, frames, out, ref buttons @ ..] => {
+            let frames = frames
+                .parse()
+                .map_err(|_| "the frame count must be a number")?;
+            let rom = if rom == "demo" {
+                ds_nds::demo::rom()
+            } else {
+                load(rom)?
+            };
+            shot::run(&rom, frames, Path::new(out), buttons)
         }
         _ => Err(USAGE.into()),
     }

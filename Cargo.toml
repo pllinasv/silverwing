@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/arm", "crates/rom", "crates/tool"]
+members = ["crates/app", "crates/arm", "crates/nds", "crates/rom", "crates/tool"]
 
 [workspace.package]
 version = "0.1.0"
@@ -8,3 +8,8 @@ edition = "2021"
 
 [profile.release]
 lto = true
+codegen-units = 1
+
+# The emulator is unusably slow without optimisation, tests included.
+[profile.dev]
+opt-level = 1

@@ -1,0 +1,175 @@
+//! The DS machine: two processors, their memory and hardware, and the timing
+//! that ties them together. Register layouts follow GBATEK.
+//!
+//! Timing is approximate: every instruction counts as one cycle.
+
+mod bios;
+pub mod demo;
+mod hw;
+mod io;
+mod mem;
+mod ppu;
+mod vram;
+
+#[cfg(test)]
+mod tests;
+
+use ds_arm::{mode, Arch, Cpu};
+use ds_rom::Rom;
+
+pub use mem::Shared;
+
+pub const SCREEN_WIDTH: usize = 256;
+pub const SCREEN_HEIGHT: usize = 192;
+
+/// Index of each processor in per-processor arrays.
+pub const ARM9: usize = 0;
+pub const ARM7: usize = 1;
+
+/// Buttons, as bits of [`Nds::set_keys`].
+pub mod key {
+    pub const A: u16 = 1 << 0;
+    pub const B: u16 = 1 << 1;
+    pub const SELECT: u16 = 1 << 2;
+    pub const START: u16 = 1 << 3;
+    pub const RIGHT: u16 = 1 << 4;
+    pub const LEFT: u16 = 1 << 5;
+    pub const UP: u16 = 1 << 6;
+    pub const DOWN: u16 = 1 << 7;
+    pub const R: u16 = 1 << 8;
+    pub const L: u16 = 1 << 9;
+    pub const X: u16 = 1 << 10;
+    pub const Y: u16 = 1 << 11;
+}
+
+const LINES: u16 = 263;
+/// System clock cycles (33 MHz) in a scanline, before and during horizontal blank.
+const HDRAW_CYCLES: u32 = 1606;
+const HBLANK_CYCLES: u32 = 524;
+/// How long one processor runs before the other gets a turn.
+const SLICE: u32 = 32;
+
+pub struct Nds {
+    pub cpu: [Cpu; 2],
+    pub mem: Shared,
+    /// Stop before running the instruction at these (processor, address).
+    pub breakpoints: Vec<(usize, u32)>,
+    /// Where the last [`Nds::run_frame`] stopped on a breakpoint.
+    pub stopped: Option<(usize, u32)>,
+}
+
+impl Nds {
+    /// Start a ROM the way the firmware would leave the machine ("direct boot").
+    pub fn boot(rom: &Rom) -> Result<Nds, ds_rom::Error> {
+        let mut nds = Nds {
+            cpu: [Cpu::new(Arch::V5), Cpu::new(Arch::V4)],
+            mem: Shared::new(),
+            breakpoints: Vec::new(),
+            stopped: None,
+        };
+        nds.mem
+            .load(ARM9, rom.header.arm9.ram_address, rom.arm9_raw()?);
+        nds.mem.load(ARM7, rom.header.arm7.ram_address, rom.arm7()?);
+        // What the firmware leaves behind for the game.
+        let header = &rom.data()[..rom.data().len().min(0x170)];
+        nds.mem.load(ARM9, 0x027F_FE00, header);
+        for addr in [0x027F_F800u32, 0x027F_F804, 0x027F_FC00, 0x027F_FC04] {
+            nds.mem.load(ARM9, addr, &0x0000_7FC2u32.to_le_bytes());
+        }
+
+        let stacks = [
+            [0x0300_2F7C, 0x0300_3F80, 0x0300_3FC0],
+            [0x0380_FD80, 0x0380_FF80, 0x0380_FFC0],
+        ];
+        let entries = [rom.header.arm9.entry, rom.header.arm7.entry];
+        for ((cpu, [system, irq, supervisor]), entry) in nds.cpu.iter_mut().zip(stacks).zip(entries)
+        {
+            cpu.set_mode(mode::IRQ);
+            cpu.r[13] = irq;
+            cpu.set_mode(mode::SUPERVISOR);
+            cpu.r[13] = supervisor;
+            cpu.set_mode(mode::SYSTEM);
+            cpu.r[13] = system;
+            cpu.r[12] = entry;
+            cpu.r[14] = entry;
+            cpu.jump(entry);
+        }
+        Ok(nds)
+    }
+
+    /// Which buttons are held, using the bits in [`key`].
+    pub fn set_keys(&mut self, keys: u16) {
+        self.mem.keys = keys;
+    }
+
+    pub fn screen_top(&self) -> &[u32] {
+        &self.mem.screens[0]
+    }
+
+    pub fn screen_bottom(&self) -> &[u32] {
+        &self.mem.screens[1]
+    }
+
+    /// Execute one instruction on one processor, without advancing time.
+    pub fn step(&mut self, c: usize) {
+        self.mem.update_interrupts(c, &mut self.cpu[c]);
+        self.cpu[c].step(&mut mem::CpuBus {
+            mem: &mut self.mem,
+            c,
+        });
+    }
+
+    /// Run until the next frame is drawn, or a breakpoint is reached.
+    pub fn run_frame(&mut self) {
+        let mut resume = self.stopped.take();
+        loop {
+            let line = self.mem.line;
+            self.mem.begin_line(line);
+            if !self.run_cycles(HDRAW_CYCLES, &mut resume) {
+                return;
+            }
+            self.mem.begin_hblank(line);
+            if !self.run_cycles(HBLANK_CYCLES, &mut resume) {
+                return;
+            }
+            self.mem.line = (line + 1) % LINES;
+            if self.mem.line == 0 {
+                return;
+            }
+        }
+    }
+
+    /// Returns `false` on a breakpoint. `resume` is the one being left.
+    fn run_cycles(&mut self, cycles: u32, resume: &mut Option<(usize, u32)>) -> bool {
+        let mut left = cycles;
+        while left > 0 {
+            let slice = left.min(SLICE);
+            left -= slice;
+            // The ARM9 runs at twice the system clock.
+            for (c, count) in [(ARM9, slice * 2), (ARM7, slice)] {
+                let watched = self.breakpoints.iter().any(|b| b.0 == c);
+                for _ in 0..count {
+                    self.mem.update_interrupts(c, &mut self.cpu[c]);
+                    if self.cpu[c].halted {
+                        break;
+                    }
+                    if watched {
+                        let here = (c, self.cpu[c].pc());
+                        if resume.take_if(|r| *r == here).is_none()
+                            && self.breakpoints.contains(&here)
+                        {
+                            self.stopped = Some(here);
+                            return false;
+                        }
+                    }
+                    self.cpu[c].step(&mut mem::CpuBus {
+                        mem: &mut self.mem,
+                        c,
+                    });
+                }
+            }
+            self.mem.run_timers(slice);
+        }
+        true
+    }
+}

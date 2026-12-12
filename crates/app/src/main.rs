@@ -1,0 +1,267 @@
+//! The SoulSilver app: the two DS screens, with a debugger beside them.
+
+// No console window behind the app in release builds.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod debugger;
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
+use ds_rom::Rom;
+use eframe::egui::{self, Color32, ColorImage, Key, TextureHandle, TextureOptions};
+
+const FRAME: Duration = Duration::from_nanos(16_715_000); // 59.8 per second
+
+const KEYS: [(Key, u16); 12] = [
+    (Key::X, key::A),
+    (Key::Z, key::B),
+    (Key::S, key::X),
+    (Key::A, key::Y),
+    (Key::Q, key::L),
+    (Key::W, key::R),
+    (Key::Enter, key::START),
+    (Key::Backspace, key::SELECT),
+    (Key::ArrowUp, key::UP),
+    (Key::ArrowDown, key::DOWN),
+    (Key::ArrowLeft, key::LEFT),
+    (Key::ArrowRight, key::RIGHT),
+];
+
+/// What is loaded into the machine.
+#[derive(Clone, PartialEq)]
+enum Source {
+    Game(PathBuf),
+    TestProgram,
+}
+
+struct App {
+    source: Source,
+    nds: Option<Nds>,
+    error: Option<String>,
+    running: bool,
+    debug: bool,
+    debugger: debugger::Debugger,
+    screens: Option<[TextureHandle; 2]>,
+    next_frame: Instant,
+    /// Frames emulated since `counted_from`, and the last rate worked out.
+    frames: u32,
+    counted_from: Instant,
+    rate: f32,
+}
+
+/// The game given on the command line, or the first `.nds` file in the folder.
+fn find_game() -> Option<PathBuf> {
+    if let Some(path) = std::env::args_os().nth(1) {
+        return Some(path.into());
+    }
+    // Also look next to the workspace when started from a shortcut.
+    let beside_program = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.ancestors().nth(3).map(PathBuf::from));
+    std::env::current_dir()
+        .ok()
+        .into_iter()
+        .chain(beside_program)
+        .filter_map(|folder| std::fs::read_dir(folder).ok())
+        .flatten()
+        .filter_map(|entry| Some(entry.ok()?.path()))
+        .find(|path| {
+            path.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("nds"))
+        })
+}
+
+fn boot(source: &Source) -> Result<Nds, String> {
+    let rom = match source {
+        Source::TestProgram => ds_nds::demo::rom(),
+        Source::Game(path) => {
+            let data =
+                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+            Rom::parse(data).map_err(|e| e.to_string())?
+        }
+    };
+    Nds::boot(&rom).map_err(|e| e.to_string())
+}
+
+impl App {
+    fn new() -> App {
+        let source = find_game().map_or(Source::TestProgram, Source::Game);
+        let mut app = App {
+            source: source.clone(),
+            nds: None,
+            error: None,
+            running: false,
+            debug: false,
+            debugger: debugger::Debugger::default(),
+            screens: None,
+            next_frame: Instant::now(),
+            frames: 0,
+            counted_from: Instant::now(),
+            rate: 0.0,
+        };
+        app.load(source);
+        app
+    }
+
+    fn load(&mut self, source: Source) {
+        let breakpoints = self.nds.take().map(|n| n.breakpoints).unwrap_or_default();
+        match boot(&source) {
+            Ok(mut nds) => {
+                nds.breakpoints = breakpoints;
+                self.nds = Some(nds);
+                self.error = None;
+                self.running = true;
+                self.next_frame = Instant::now();
+            }
+            Err(error) => {
+                self.error = Some(error);
+                self.running = false;
+            }
+        }
+        self.source = source;
+    }
+
+    fn emulate(&mut self, ctx: &egui::Context) {
+        let Some(nds) = &mut self.nds else { return };
+        let keys = ctx.input(|input| {
+            KEYS.iter()
+                .filter(|(k, _)| input.key_down(*k))
+                .fold(0, |all, (_, bit)| all | bit)
+        });
+        // Keys typed into a text box are not for the game.
+        nds.set_keys(if ctx.wants_keyboard_input() { 0 } else { keys });
+
+        if self.running {
+            let now = Instant::now();
+            if now >= self.next_frame {
+                nds.run_frame();
+                self.frames += 1;
+                // Never try to catch up after falling behind.
+                self.next_frame = (self.next_frame + FRAME).max(now);
+                if nds.stopped.is_some() {
+                    self.running = false;
+                    self.debug = true;
+                    self.debugger.show_stop(nds);
+                }
+            }
+            ctx.request_repaint_after(self.next_frame.saturating_duration_since(Instant::now()));
+        }
+        let counted = self.counted_from.elapsed();
+        if counted >= Duration::from_secs(1) {
+            self.rate = self.frames as f32 / counted.as_secs_f32();
+            self.frames = 0;
+            self.counted_from = Instant::now();
+        }
+    }
+
+    fn toolbar(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            let label = if self.running { "Pause" } else { "Run" };
+            if ui.button(label).clicked() {
+                self.running = !self.running;
+                self.next_frame = Instant::now();
+            }
+            if ui.button("Restart").clicked() {
+                self.load(self.source.clone());
+            }
+            if ui
+                .selectable_label(self.source != Source::TestProgram, "Game")
+                .clicked()
+            {
+                match find_game() {
+                    Some(path) => self.load(Source::Game(path)),
+                    None => self.error = Some("no .nds file found".into()),
+                }
+            }
+            if ui
+                .selectable_label(self.source == Source::TestProgram, "Test program")
+                .clicked()
+            {
+                self.load(Source::TestProgram);
+            }
+            ui.separator();
+            ui.checkbox(&mut self.debug, "Debug mode");
+            if self.running {
+                ui.label(format!("{:.0} fps", self.rate));
+            }
+        });
+        if let Some(error) = &self.error {
+            ui.colored_label(Color32::LIGHT_RED, error);
+        }
+    }
+
+    fn draw_screens(&mut self, ui: &mut egui::Ui) {
+        let Some(nds) = &self.nds else { return };
+        let image = |pixels: &[u32]| ColorImage {
+            size: [SCREEN_WIDTH, SCREEN_HEIGHT],
+            pixels: pixels
+                .iter()
+                .map(|p| {
+                    let [r, g, b, _] = p.to_le_bytes();
+                    Color32::from_rgb(r, g, b)
+                })
+                .collect(),
+        };
+        let images = [image(nds.screen_top()), image(nds.screen_bottom())];
+        match &mut self.screens {
+            Some(textures) => {
+                for (texture, image) in textures.iter_mut().zip(images) {
+                    texture.set(image, TextureOptions::NEAREST);
+                }
+            }
+            None => {
+                let [top, bottom] = images;
+                let load =
+                    |name, image| ui.ctx().load_texture(name, image, TextureOptions::NEAREST);
+                self.screens = Some([load("top", top), load("bottom", bottom)]);
+            }
+        }
+
+        // The largest whole or fractional scale that fits both screens.
+        let space = ui.available_size();
+        let gap = 8.0;
+        let scale = (space.x / SCREEN_WIDTH as f32)
+            .min((space.y - gap) / (SCREEN_HEIGHT * 2) as f32)
+            .max(0.5);
+        let size = egui::vec2(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32) * scale;
+        ui.vertical_centered(|ui| {
+            ui.spacing_mut().item_spacing.y = gap;
+            for texture in self.screens.iter().flatten() {
+                ui.image((texture.id(), size));
+            }
+        });
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.emulate(ctx);
+        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| self.toolbar(ui));
+        if self.debug {
+            egui::SidePanel::right("debugger")
+                .default_width(430.0)
+                .show(ctx, |ui| {
+                    if let Some(nds) = &mut self.nds {
+                        if self.debugger.show(ui, nds, &mut self.running) {
+                            self.next_frame = Instant::now();
+                        }
+                    }
+                });
+        }
+        egui::CentralPanel::default().show(ctx, |ui| self.draw_screens(ui));
+    }
+}
+
+fn main() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 840.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "SoulSilver",
+        options,
+        Box::new(|_| Ok(Box::new(App::new()))),
+    )
+}
