@@ -13,6 +13,7 @@ mod save;
 mod team;
 mod trainer;
 mod view;
+mod wild;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -62,6 +63,9 @@ struct App {
     cheat_tab: bool,
     badges: Badges,
     team: Vec<Member>,
+    /// The wild battle, watched while Debug mode asks for it.
+    wild: wild::Watch,
+    show_wild: bool,
     /// The member shown up close.
     chosen: Option<usize>,
     view: View,
@@ -123,6 +127,8 @@ impl App {
             cheat_tab: true,
             badges: Badges::default(),
             team: Vec::new(),
+            wild: wild::Watch::default(),
+            show_wild: false,
             chosen: None,
             view: View::default(),
             art: None,
@@ -158,6 +164,7 @@ impl App {
         self.cheats = Cheats::open(game, &code);
         self.badges = Badges::open(game);
         self.view = View::open(game);
+        self.wild = wild::Watch::open(game);
     }
 
     /// Hand the ticked codes to the machine, keeping a copy of the save from
@@ -199,6 +206,9 @@ impl App {
             .flatten()
         {
             self.team = team;
+        }
+        if self.debug && self.show_wild {
+            self.wild.update(|at| nds.mem.peek8(ds_nds::ARM9, at));
         }
         let won = self.badges.update(now);
         if self.badges.trainer.is_none() {
@@ -533,6 +543,17 @@ impl eframe::App for App {
             egui::SidePanel::right("debugger")
                 .default_width(430.0)
                 .show(ctx, |ui| {
+                    ui.checkbox(&mut self.show_wild, "Show wild Pokémon details");
+                    let art = self.art.as_ref().and_then(Option::as_ref);
+                    if let (true, Some((dex, _))) =
+                        (self.show_wild, art.and_then(|art| art.dex.as_ref()))
+                    {
+                        egui::ScrollArea::vertical()
+                            .id_salt("wild")
+                            .max_height(ui.available_height() * 0.7)
+                            .show(ui, |ui| wild::show(ui, &self.wild.creatures, dex));
+                    }
+                    ui.separator();
                     ui.horizontal(|ui| {
                         ui.selectable_value(&mut self.cheat_tab, true, "Cheats");
                         ui.selectable_value(&mut self.cheat_tab, false, "Code");

@@ -55,6 +55,11 @@ switches full screen, and **Esc** leaves it.
 Tick **Debug mode** for cheats, registers, disassembly, breakpoints and a memory
 viewer.
 
+In Debug mode, **Show wild Pokémon details** tells you about a wild Pokémon
+while you battle it, before you catch it: its IVs, nature, ability, Hidden Power,
+held item, moves and whether it is shiny (US version). Trainers' Pokémon are left
+alone.
+
 The **Cheats** tab has ready made Action Replay codes and event gifts for the US
 version, and takes your own, which are kept in `saves/`. Codes can damage a save,
 so a copy named `.sav.before-cheats` is made before the first one is used. The

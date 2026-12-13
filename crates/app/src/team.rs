@@ -34,6 +34,10 @@ pub struct Member {
     pub nature: u8,
     /// Whether it is female, for those that are one or the other.
     pub female: Option<bool>,
+    /// The hidden numbers it was born with, 0 to 31: HP, attack, defense,
+    /// special attack, special defense and speed.
+    pub ivs: [u8; 6],
+    pub shiny: bool,
 }
 
 impl Member {
@@ -116,9 +120,13 @@ fn decode(data: &[u8]) -> Option<Member> {
         .map(|i| (half(attacks, i * 2), attacks[8 + i], attacks[12 + i]))
         .filter(|&(number, _, _)| number != 0)
         .collect();
+    let born = word(attacks, 16);
+    let iv = |n: u32| (born >> (n * 5) & 31) as u8;
+    let owner = word(growth, 4);
+    let luck = (owner ^ owner >> 16 ^ id ^ id >> 16) as u16;
     Some(Member {
         species,
-        egg: word(attacks, 16) & (1 << 30) != 0,
+        egg: born & (1 << 30) != 0,
         nickname,
         level,
         hp: half(&battle, 6),
@@ -134,6 +142,9 @@ fn decode(data: &[u8]) -> Option<Member> {
         ability: growth[13],
         nature: (id % 25) as u8,
         female: (attacks[24] & 4 == 0).then_some(attacks[24] & 2 != 0),
+        // Stored with speed before the special two.
+        ivs: [0, 1, 2, 4, 5, 3].map(iv),
+        shiny: luck < 8,
     })
 }
 
@@ -149,8 +160,16 @@ pub fn read(mut byte: impl FnMut(u32) -> u8) -> Option<Vec<Member>> {
     if count > 6 {
         return None;
     }
+    read_members(&mut byte, base + FIRST, count)
+}
+
+/// `count` members stored one after another from `at`.
+pub fn read_members(byte: &mut impl FnMut(u32) -> u8, at: u32, count: u32) -> Option<Vec<Member>> {
     (0..count)
-        .map(|n| decode(&bytes(base + FIRST + n * SIZE, SIZE)))
+        .map(|n| {
+            let from = at + n * SIZE;
+            decode(&(0..SIZE).map(|i| byte(from + i)).collect::<Vec<u8>>())
+        })
         .collect()
 }
 
