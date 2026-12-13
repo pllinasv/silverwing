@@ -212,6 +212,7 @@ impl Nds {
                 }
             }
             self.mem.run_timers(slice);
+            self.mem.run_card(slice);
         }
         true
     }

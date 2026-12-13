@@ -133,6 +133,25 @@ fn waiting_for_vertical_blank_runs_the_handler() {
 }
 
 #[test]
+fn card_data_arrives_after_the_time_it_takes_to_send() {
+    let mut nds = machine();
+    // Let the ARM9 own the card, then ask for one 512 byte block.
+    nds.mem.write16(ARM9, 0x0400_0204, 0);
+    nds.mem.write8(ARM9, 0x0400_01A8, 0xB7);
+    nds.mem.write32(ARM9, 0x0400_01A4, 0x8100_0000);
+    let ready = |nds: &mut Nds| nds.mem.read32(ARM9, 0x0400_01A4) & 0x0080_0000 != 0;
+    assert!(!ready(&mut nds));
+    nds.mem.run_card((8 + 0x200) * 5 - 1);
+    assert!(!ready(&mut nds));
+    nds.mem.run_card(1);
+    assert!(ready(&mut nds));
+    for _ in 0..0x80 {
+        nds.mem.read32(ARM9, 0x0410_0010);
+    }
+    assert_eq!(nds.mem.read32(ARM9, 0x0400_01A4) & 0x8080_0000, 0);
+}
+
+#[test]
 fn breakpoints_stop_and_resume() {
     let mut nds = machine();
     start(&mut nds, ARM7, 0x0238_0000, &[0xE280_0001, 0xEAFF_FFFD]); // add r0, #1 ; b back

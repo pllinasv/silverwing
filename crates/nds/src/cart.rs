@@ -15,6 +15,8 @@ pub struct Cart {
     /// Words still to be read, and where the next one comes from.
     pub(crate) remaining: u32,
     position: u32,
+    /// Cycles until the data of the current command has arrived.
+    pub(crate) wait: u32,
     /// The processor that started the transfer.
     pub(crate) owner: usize,
     pub(crate) save: Flash,
@@ -34,6 +36,7 @@ impl Cart {
             command: [0; 8],
             remaining: 0,
             position: 0,
+            wait: 0,
             owner: 0,
             save: Flash::new(SAVE_SIZE),
             ir_count: 0,
@@ -52,6 +55,16 @@ impl Cart {
         let c = self.command;
         self.position = u32::from_be_bytes([c[1], c[2], c[3], c[4]]);
         self.remaining = size / 4;
+        // The card sends one byte every 5 or 8 system cycles (bit 27), after
+        // the 8 command bytes and a gap (bits 0 to 12); bits 16 to 21 add a
+        // gap for every 512 bytes. Games rely on reading taking this long.
+        let per_byte = if control & (1 << 27) != 0 { 8 } else { 5 };
+        let gaps = (control & 0x1FFF) + size.div_ceil(0x200) * (control >> 16 & 0x3F);
+        self.wait = if size == 0 {
+            0
+        } else {
+            (8 + gaps + size) * per_byte
+        };
         self.remaining
     }
 

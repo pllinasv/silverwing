@@ -445,12 +445,27 @@ impl Shared {
         if self.cart.start(self.cart.rom_control) == 0 {
             self.card_finished();
         } else {
+            self.cart.rom_control &= !0x0080_0000;
+        }
+    }
+
+    /// Time passes for a card command; its data is ready once it has all
+    /// arrived.
+    pub(crate) fn run_card(&mut self, cycles: u32) {
+        if self.cart.wait == 0 {
+            return;
+        }
+        self.cart.wait = self.cart.wait.saturating_sub(cycles);
+        if self.cart.wait == 0 {
             self.cart.rom_control |= 0x0080_0000;
             self.card_dma();
         }
     }
 
     pub(crate) fn card_word(&mut self) -> u32 {
+        if self.cart.wait > 0 {
+            return !0;
+        }
         let had_data = self.cart.remaining > 0;
         let word = self.cart.next_word();
         if had_data && self.cart.remaining == 0 {
@@ -468,7 +483,7 @@ impl Shared {
 
     /// Let DMA channels waiting for card data drain it.
     pub(crate) fn card_dma(&mut self) {
-        while self.cart.remaining > 0 {
+        while self.cart.wait == 0 && self.cart.remaining > 0 {
             let c = self.cart.owner;
             let ready = (0..4).find(|&n| {
                 let dma = self.dma[c][n];
