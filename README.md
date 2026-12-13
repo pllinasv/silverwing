@@ -36,8 +36,8 @@ graphics belong to their owners.</sub>
 
 ## Quick start
 
-You need Windows, [Rust](https://rust-lang.org), [Git](https://git-scm.com) and
-your own `.nds` file.
+On Windows you need [Rust](https://rust-lang.org), [Git](https://git-scm.com) and
+your own `.nds` file (for a MacBook, see below).
 
 ```powershell
 git clone https://github.com/pllinasv/silverwing.git
@@ -51,6 +51,20 @@ cargo run --release -p silverwing
 ```
 
 The first build takes a few minutes.
+
+### On a MacBook
+
+Install [Rust](https://rust-lang.org/tools/install) and Apple's command line
+tools (`xcode-select --install`), copy your `.nds` file into the `silverwing`
+folder, then:
+
+```sh
+sh scripts/make-mac-app.sh
+```
+
+This makes `Silverwing.app` in that folder, with your game's icon. To bring your
+progress from another computer, copy its `saves` folder there too. The Mac build
+has not been tried yet.
 
 ### Your ROM
 
@@ -119,7 +133,8 @@ before you catch it: its IVs, nature, ability, Hidden Power, held item, moves an
 whether it is shiny (US version). Trainers' Pokémon are left alone.
 
 The **Cheats** tab has ready made Action Replay codes and event gifts for the US
-version, and takes your own, which are kept in `saves/`. Codes can damage a save,
+version, grouped by topic: faster walking and text, more experience, battle and
+world codes, items, Pokédex and rebattling the legendaries. It also takes your own, which are kept in `saves/`. Codes can damage a save,
 so a copy named `.sav.before-cheats` is made before the first one is used. The
 ready made codes come from the
 [libretro database](https://github.com/libretro/libretro-database) and are
