@@ -1,6 +1,7 @@
 //! Reading Nintendo DS ROM images: header, file system, overlays and archives.
 //! Layouts follow the GBATEK "DS Cartridge" documentation.
 
+pub mod banner;
 pub mod blz;
 mod bytes;
 pub mod crc;
@@ -62,6 +63,15 @@ impl Rom {
 
     fn region(&self, offset: u32, size: u32, what: &'static str) -> Result<&[u8]> {
         bytes::slice(&self.data, offset as usize, size as usize, what)
+    }
+
+    /// The game's menu icon, [`banner::ICON_SIZE`] pixels square, as RGBA.
+    pub fn icon(&self) -> Result<Vec<u8>> {
+        // The header keeps the banner's position at 0x68; 0 means none.
+        match bytes::u32(&self.data, 0x68, "banner position")? {
+            0 => Err(Error::Invalid("banner position")),
+            at => banner::icon(&self.data, at as usize),
+        }
     }
 
     pub fn secure_area(&self) -> SecureArea {

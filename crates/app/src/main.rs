@@ -10,6 +10,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
+use ds_rom::banner::ICON_SIZE;
 use ds_rom::Rom;
 use eframe::egui::{self, Color32, ColorImage, Key, TextureHandle, TextureOptions};
 use save::SaveFile;
@@ -323,9 +324,34 @@ impl Drop for App {
     }
 }
 
+/// The window's picture: the game's own menu icon, read from the player's ROM
+/// so that none of its art has to come with the app.
+fn game_icon() -> Option<egui::IconData> {
+    const SCALE: usize = 8;
+    let rom = Rom::parse(std::fs::read(find_game()?).ok()?).ok()?;
+    let small = rom.icon().ok()?;
+    // Enlarged here with sharp edges, or the taskbar would blur it.
+    let size = ICON_SIZE * SCALE;
+    let rgba = (0..size * size)
+        .flat_map(|at| {
+            let from = (at / size / SCALE * ICON_SIZE + at % size / SCALE) * 4;
+            small[from..from + 4].iter().copied()
+        })
+        .collect();
+    Some(egui::IconData {
+        rgba,
+        width: size as u32,
+        height: size as u32,
+    })
+}
+
 fn main() -> eframe::Result {
+    let mut viewport = egui::ViewportBuilder::default().with_inner_size([960.0, 840.0]);
+    if let Some(icon) = game_icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([960.0, 840.0]),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(

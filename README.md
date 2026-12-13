@@ -37,6 +37,8 @@ cargo run --release -p silverwing
 Your save is kept in `saves/`, next to the game, as a raw 512 KB `.sav` file.
 The one from before you started the app is kept beside it as `.sav.bak`.
 
+The window shows your game's own menu icon, read from the ROM.
+
 Tick **Debug mode** for registers, disassembly, breakpoints and a memory viewer.
 
 ## Layout
