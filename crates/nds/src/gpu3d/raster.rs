@@ -28,6 +28,11 @@ struct Target {
     depth: Vec<f64>,
     /// Polygon number of the last translucent pixel, to draw each only once.
     translucent_id: Vec<u8>,
+    /// Pixels a solid polygon has drawn.
+    covered: Vec<bool>,
+    /// Color and depth of the pixel just right of a solid polygon's lines,
+    /// used only where nothing else is drawn.
+    edges: Vec<Option<(u16, f64)>>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -182,6 +187,8 @@ pub(crate) fn render(list: &List, vram: &Vram, settings: &Settings, out: &mut Ve
         pixels: vec![clear; size],
         depth: vec![depth; size],
         translucent_id: vec![0xFF; size],
+        covered: vec![false; size],
+        edges: vec![None; size],
     };
 
     // Solid polygons first, then see-through ones.
@@ -203,8 +210,53 @@ pub(crate) fn render(list: &List, vram: &Vram, settings: &Settings, out: &mut Ve
         for polygon in polygons {
             draw(polygon, list.w_buffer, vram, settings, &mut target);
         }
+        if !pass {
+            close_gaps(&mut target);
+        }
     }
     *out = target.pixels;
+}
+
+/// Neighboring polygons can leave pinholes between them. With edge smoothing
+/// or edge marking on, the hardware also draws right edges, which covers them.
+fn close_gaps(target: &mut Target) {
+    for (at, edge) in target.edges.iter().enumerate() {
+        if let (false, &Some((color, depth))) = (target.covered[at], edge) {
+            target.pixels[at] = Pixel { color, alpha: 31 };
+            target.depth[at] = depth;
+        }
+    }
+}
+
+/// The leftmost and rightmost points where the polygon's edges cross a line.
+/// With `open_end`, an edge does not reach the line it ends on.
+fn crossing(vertices: &[ScreenVertex], y: i32, open_end: bool) -> Option<(Point, Point)> {
+    let line = f64::from(y);
+    let mut left: Option<Point> = None;
+    let mut right: Option<Point> = None;
+    for (i, a) in vertices.iter().enumerate() {
+        let b = &vertices[(i + 1) % vertices.len()];
+        let (low, high) = if a.y <= b.y { (a, b) } else { (b, a) };
+        if line < low.y || line > high.y || (open_end && line == high.y && high.y != low.y) {
+            continue;
+        }
+        let ends = if high.y == low.y {
+            [point(a), point(b)]
+        } else {
+            let t = (line - low.y) / (high.y - low.y);
+            let p = between(&point(low), &point(high), t);
+            [p, p]
+        };
+        for p in ends {
+            if left.is_none_or(|l| p.x < l.x) {
+                left = Some(p);
+            }
+            if right.is_none_or(|r| p.x > r.x) {
+                right = Some(p);
+            }
+        }
+    }
+    Some((left?, right?))
 }
 
 fn draw(polygon: &Polygon, w_buffer: bool, vram: &Vram, s: &Settings, target: &mut Target) {
@@ -226,42 +278,31 @@ fn draw(polygon: &Polygon, w_buffer: bool, vram: &Vram, s: &Settings, target: &m
     // A flat polygon still covers one line.
     let last = if bottom > top { bottom } else { top + 1 };
 
-    for y in top.max(0)..last.min(SCREEN_HEIGHT as i32) {
-        let line = f64::from(y);
-        // Where the polygon's edges cross this line.
-        let mut left: Option<Point> = None;
-        let mut right: Option<Point> = None;
-        for (i, a) in vertices.iter().enumerate() {
-            let b = &vertices[(i + 1) % vertices.len()];
-            let (low, high) = if a.y <= b.y { (a, b) } else { (b, a) };
-            if line < low.y || line > high.y || (line == high.y && high.y != low.y && bottom > top)
-            {
-                continue;
-            }
-            let ends = if high.y == low.y {
-                [point(a), point(b)]
-            } else {
-                let t = (line - low.y) / (high.y - low.y);
-                let p = between(&point(low), &point(high), t);
-                [p, p]
-            };
-            for p in ends {
-                if left.is_none_or(|l| p.x < l.x) {
-                    left = Some(p);
-                }
-                if right.is_none_or(|r| p.x > r.x) {
-                    right = Some(p);
-                }
-            }
-        }
-        let (Some(left), Some(right)) = (left, right) else {
+    // With edge smoothing or marking on, the hardware also fills the right
+    // and bottom edges, the whole run of a slanted one on each line.
+    let fill_edges = s.control & 0x30 != 0 && !wireframe;
+
+    let end = if fill_edges { last + 1 } else { last };
+    for y in top.max(0)..end.min(SCREEN_HEIGHT as i32) {
+        // The last row of a polygon is only ever its edge.
+        let edge_row = y >= last;
+        let Some((left, right)) = crossing(vertices, y, bottom > top && !edge_row) else {
             continue;
         };
         let from = left.x.floor() as i32;
         let to = (right.x.floor() as i32).max(from + 1);
         let span = (right.x - left.x).max(1.0);
 
-        for x in from.max(0)..to.min(SCREEN_WIDTH as i32) {
+        // How far this line's edges reach before the next one.
+        let (mut first, mut beyond) = (from, to);
+        if fill_edges {
+            beyond = to + 1;
+            if let Some((l, r)) = crossing(vertices, y + 1, false).filter(|_| !edge_row) {
+                first = first.min(l.x.floor() as i32);
+                beyond = beyond.max(r.x.floor() as i32 + 1);
+            }
+        }
+        for x in first.max(0)..beyond.min(SCREEN_WIDTH as i32) {
             if wireframe && x != from && x != to - 1 && y != top && y != last - 1 {
                 continue;
             }
@@ -316,6 +357,13 @@ fn draw(polygon: &Polygon, w_buffer: bool, vram: &Vram, s: &Settings, target: &m
                 continue;
             }
 
+            if edge_row || x < from || x >= to {
+                if out_alpha == 31 && target.edges[at].is_none_or(|(_, d)| depth < d) {
+                    target.edges[at] = Some((pack(color), depth));
+                }
+                continue;
+            }
+
             let under = target.pixels[at];
             if out_alpha < 31 {
                 if target.translucent_id[at] == id {
@@ -341,6 +389,7 @@ fn draw(polygon: &Polygon, w_buffer: bool, vram: &Vram, s: &Settings, target: &m
                     alpha: 31,
                 };
                 target.depth[at] = depth;
+                target.covered[at] = true;
             }
         }
     }
