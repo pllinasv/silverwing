@@ -39,6 +39,19 @@ The one from before you started the app is kept beside it as `.sav.bak`.
 
 The window shows your game's own menu icon, read from the ROM.
 
+Your badges and team show beside the screens (US version). **F2**, or the
+**View** button, switches between four views:
+
+- **Badges**: Johto on one side, Kanto on the other, with your name and money.
+- **Team and badges** (the first one): your six Pokémon with level and health on
+  one side; click one for its stats and moves. Badges on the other side, both
+  regions or just one, and you choose which side the team is on.
+- **Big team**: three on each side with stats, moves and held item.
+- **Just the game**.
+
+The team is drawn like the game's own team screen. The pictures and names are read from your own ROM when the app starts. **F11**
+switches full screen, and **Esc** leaves it.
+
 Tick **Debug mode** for cheats, registers, disassembly, breakpoints and a memory
 viewer.
 

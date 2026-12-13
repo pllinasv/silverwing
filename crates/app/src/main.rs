@@ -3,19 +3,30 @@
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod art;
 mod cheats;
 mod debugger;
+mod dex;
+mod panel;
+mod party;
 mod save;
+mod team;
+mod trainer;
+mod view;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use art::Art;
 use cheats::Cheats;
 use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
 use ds_rom::banner::ICON_SIZE;
 use ds_rom::Rom;
 use eframe::egui::{self, Color32, ColorImage, Key, TextureHandle, TextureOptions};
 use save::SaveFile;
+use team::Member;
+use trainer::Badges;
+use view::{Layout, Regions, View};
 
 const FRAME: Duration = Duration::from_nanos(16_715_000); // 59.8 per second
 
@@ -49,6 +60,15 @@ struct App {
     cheats: Cheats,
     /// Which part of the debug panel is showing.
     cheat_tab: bool,
+    badges: Badges,
+    team: Vec<Member>,
+    /// The member shown up close.
+    chosen: Option<usize>,
+    view: View,
+    /// The pictures from the ROM, once looked for.
+    art: Option<Option<Art>>,
+    /// A short message over the screens, and when it goes away.
+    notice: Option<(String, Instant)>,
     screens: Option<[TextureHandle; 2]>,
     next_frame: Instant,
     /// Frames emulated since `counted_from`, and the last rate worked out.
@@ -101,6 +121,12 @@ impl App {
             debugger: debugger::Debugger::default(),
             cheats: Cheats::default(),
             cheat_tab: true,
+            badges: Badges::default(),
+            team: Vec::new(),
+            chosen: None,
+            view: View::default(),
+            art: None,
+            notice: None,
             screens: None,
             next_frame: Instant::now(),
             frames: 0,
@@ -130,6 +156,8 @@ impl App {
             .map(|i| nds.mem.peek8(ds_nds::ARM9, 0x027F_FE0C + i))
             .collect();
         self.cheats = Cheats::open(game, &code);
+        self.badges = Badges::open(game);
+        self.view = View::open(game);
     }
 
     /// Hand the ticked codes to the machine, keeping a copy of the save from
@@ -153,6 +181,36 @@ impl App {
         }
         if let Some(nds) = &mut self.nds {
             nds.cheats = active;
+        }
+    }
+
+    /// Read the player's badges and team from the game.
+    fn watch_game(&mut self) {
+        let Some(nds) = &mut self.nds else { return };
+        // The addresses are only right for the US version.
+        let us = (0..4).map(|i| nds.mem.peek8(ds_nds::ARM9, 0x027F_FE0C + i));
+        let us = us.eq(*b"IPGE");
+        let now = us
+            .then(|| trainer::read(|at| nds.mem.peek8(ds_nds::ARM9, at)))
+            .flatten();
+        // What cannot be read right now stays as it was.
+        if let Some(team) = us
+            .then(|| team::read(|at| nds.mem.peek8(ds_nds::ARM9, at)))
+            .flatten()
+        {
+            self.team = team;
+        }
+        let won = self.badges.update(now);
+        if self.badges.trainer.is_none() {
+            self.team.clear();
+        }
+        if let Some(&n) = won.last() {
+            let text = if won.len() == 1 {
+                format!("You won the {} Badge!", panel::badge_name(n))
+            } else {
+                format!("You won {} badges!", won.len())
+            };
+            self.notice = Some((text, Instant::now() + Duration::from_secs(6)));
         }
     }
 
@@ -244,6 +302,11 @@ impl App {
         }
     }
 
+    fn toggle_full_screen(ctx: &egui::Context) {
+        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let label = if self.running { "Pause" } else { "Run" };
@@ -258,6 +321,10 @@ impl App {
                     self.open_cheats();
                 }
             }
+            if ui.button("Full screen (F11)").clicked() {
+                App::toggle_full_screen(ui.ctx());
+            }
+            self.view.menu(ui);
             ui.separator();
             ui.checkbox(&mut self.debug, "Debug mode");
             if self.running {
@@ -265,11 +332,11 @@ impl App {
             }
             let on = self.nds.as_ref().map_or(0, |n| n.cheats.len());
             if on > 0 {
-                ui.colored_label(Color32::YELLOW, format!("{on} cheats on"));
+                ui.colored_label(Color32::from_rgb(176, 96, 0), format!("{on} cheats on"));
             }
         });
         for error in [&self.error, &self.save_error].into_iter().flatten() {
-            ui.colored_label(Color32::LIGHT_RED, error);
+            ui.colored_label(Color32::DARK_RED, error);
         }
     }
 
@@ -301,12 +368,52 @@ impl App {
         }
 
         // The largest whole or fractional scale that fits both screens.
-        let space = ui.available_size();
+        let whole = ui.available_rect_before_wrap();
+        let space = whole.size();
         let gap = 8.0;
         let scale = (space.x / SCREEN_WIDTH as f32)
             .min((space.y - gap) / (SCREEN_HEIGHT * 2) as f32)
             .max(0.5);
         let size = egui::vec2(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32) * scale;
+
+        // The cards take the room the screens leave on both sides.
+        let free = (space.x - size.x) / 2.0;
+        let side = free.min(360.0);
+        let art = self.art.as_ref().and_then(Option::as_ref);
+        if let (Some(art), true) = (art, side >= panel::MIN_WIDTH) {
+            let room = egui::vec2(side, space.y);
+            // Each card sits in the middle of the space on its side.
+            let spare = (free - side) / 2.0;
+            let left = whole.left() + spare;
+            let right = whole.right() - spare - side;
+            let at = |x| egui::Rect::from_min_size(egui::pos2(x, whole.top()), room);
+            let sides = [at(left), at(right)];
+            match self.view.layout {
+                Layout::Badges => {
+                    panel::show(ui, sides[0], 0, &self.badges, art);
+                    panel::show(ui, sides[1], 8, &self.badges, art);
+                }
+                Layout::TeamAndBadges => {
+                    let team = usize::from(self.view.team_right);
+                    party::show(ui, sides[team], &self.team, &mut self.chosen, art);
+                    let other = sides[1 - team];
+                    match self.view.regions {
+                        Regions::Both => panel::show_all(ui, other, &self.badges, art),
+                        Regions::Johto => panel::show(ui, other, 0, &self.badges, art),
+                        Regions::Kanto => panel::show(ui, other, 8, &self.badges, art),
+                    }
+                }
+                Layout::BigTeam => {
+                    let strip = panel::row_height(side);
+                    for (i, rect) in sides.into_iter().enumerate() {
+                        let (cards, badges) = rect.split_top_bottom_at_y(rect.bottom() - strip);
+                        party::show_big(ui, cards, i * 3, &self.team, art);
+                        panel::show_row(ui, badges, i * 8, &self.badges, art);
+                    }
+                }
+                Layout::GameOnly => {}
+            }
+        }
         let mut pen = None;
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = gap;
@@ -325,6 +432,74 @@ impl App {
         if let Some(nds) = &mut self.nds {
             nds.set_pen(pen);
         }
+        self.draw_notice(ui, whole);
+    }
+
+    fn draw_notice(&mut self, ui: &mut egui::Ui, area: egui::Rect) {
+        let Some((text, until)) = &self.notice else {
+            return;
+        };
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            self.notice = None;
+            return;
+        }
+        let painter = ui.painter();
+        let art = self.art.as_ref().and_then(Option::as_ref);
+        let width = art.map_or(240.0, |art| art.font.width(text) * 2.0);
+        let [l, t, r, b] = panel::border(2.0);
+        let box_size = egui::vec2(width + l + r + 16.0, panel::LINE * 2.0 + t + b + 8.0);
+        let at = egui::pos2(area.center().x, area.top() + box_size.y / 2.0 + 8.0);
+        let back = egui::Rect::from_center_size(at, box_size);
+        let inside = egui::pos2((back.left() + l + back.right() - r) / 2.0, at.y);
+        if let Some(art) = art {
+            painter.add(panel::frame(&art.notice, back, 2.0));
+            panel::text(
+                painter,
+                &art.font,
+                inside,
+                egui::Align2::CENTER_CENTER,
+                2.0,
+                panel::INK,
+                panel::SOFT,
+                text,
+            );
+        }
+        ui.ctx().request_repaint_after(left);
+    }
+
+    /// The buttons along the top, inside one of the game's text boxes.
+    fn top_bar(&mut self, ctx: &egui::Context) {
+        let [left, top, right, bottom] = panel::border(2.0).map(|side| side as i8);
+        egui::TopBottomPanel::top("toolbar")
+            .frame(egui::Frame::new().inner_margin(egui::Margin {
+                left: left + 6,
+                right,
+                top,
+                bottom,
+            }))
+            .show_separator_line(false)
+            .show(ctx, |ui| {
+                *ui.visuals_mut() = egui::Visuals::light();
+                // Painted behind the buttons, once their height is known.
+                let behind = ui.painter().add(egui::Shape::Noop);
+                self.toolbar(ui);
+                let inside = ui.min_rect();
+                let around = egui::Rect::from_min_max(
+                    egui::pos2(
+                        ctx.screen_rect().left() + 4.0,
+                        inside.top() - f32::from(top),
+                    ),
+                    egui::pos2(
+                        ctx.screen_rect().right() - 4.0,
+                        inside.bottom() + f32::from(bottom),
+                    ),
+                );
+                if let Some(art) = self.art.as_ref().and_then(Option::as_ref) {
+                    let painter = ui.ctx().layer_painter(ui.layer_id());
+                    painter.set(behind, panel::frame(&art.bar, around, 2.0));
+                }
+            });
     }
 }
 
@@ -332,7 +507,28 @@ impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.emulate(ctx);
         self.keep_save(ctx);
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| self.toolbar(ui));
+        self.watch_game();
+        if self.art.is_none() && self.nds.is_some() {
+            self.art = self.game.as_deref().map(|game| Art::load(ctx, game));
+        }
+        let behind = ctx.layer_painter(egui::LayerId::background());
+        match self.art.as_ref().and_then(Option::as_ref) {
+            Some(art) => panel::backdrop(&behind, art, ctx.screen_rect()),
+            None => {
+                behind.rect_filled(ctx.screen_rect(), 0.0, panel::BACKGROUND);
+            }
+        }
+        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        if ctx.input(|i| i.key_pressed(Key::F11) || (full && i.key_pressed(Key::Escape))) {
+            App::toggle_full_screen(ctx);
+        }
+        if ctx.input(|i| i.key_pressed(Key::F2)) {
+            self.view.next();
+        }
+        // Full screen is for playing: the bar stays only if there is a problem.
+        if !full || self.error.is_some() || self.save_error.is_some() {
+            self.top_bar(ctx);
+        }
         if self.debug {
             egui::SidePanel::right("debugger")
                 .default_width(430.0)
@@ -356,7 +552,9 @@ impl eframe::App for App {
                     }
                 });
         }
-        egui::CentralPanel::default().show(ctx, |ui| self.draw_screens(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().inner_margin(egui::Margin::same(8)))
+            .show(ctx, |ui| self.draw_screens(ui));
     }
 }
 
@@ -400,6 +598,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "Silverwing",
         options,
-        Box::new(|_| Ok(Box::new(App::new()))),
+        Box::new(|cc| {
+            let mut visuals = egui::Visuals::dark();
+            visuals.panel_fill = egui::Color32::from_rgb(28, 36, 60);
+            visuals.selection.bg_fill = egui::Color32::from_rgb(70, 100, 160);
+            cc.egui_ctx.set_visuals(visuals);
+            Ok(Box::new(App::new()))
+        }),
     )
 }
