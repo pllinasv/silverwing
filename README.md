@@ -1,29 +1,78 @@
-# Silverwing
+<p align="center">
+  <img src="docs/logo.svg" alt="Silverwing" width="640">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/Rust-2021-b7410e?logo=rust&logoColor=white" alt="Rust">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2e426c" alt="Windows">
+  <img src="https://img.shields.io/badge/ROM-not%20included-8a93a8" alt="ROM not included">
+</p>
 
 A Nintendo DS emulator and reverse engineering toolkit written from scratch in
 Rust, built for one game: Pokémon SoulSilver (US English, game code `IPGE`).
+Your team, your badges and more sit beside the two screens while you play.
 
 This project is not affiliated with or endorsed by Nintendo, Game Freak or
 The Pokémon Company. **No game data is included.** You need a ROM dumped from a
 copy you own.
 
-## Status
+![Your team on one side of the screens and your badges on the other](docs/team-and-badges.png)
 
-Early work in progress.
+<sub>Screenshots show the game running from the player's own ROM. The game's
+graphics belong to their owners.</sub>
 
-- Works: the intro, the title screen, starting a game, saving and continuing.
-- Not yet: sound, and some 3D effects such as fog and edge marking.
-- Wireless is only a stand-in: the game can start it, but nothing connects.
-- No Nintendo BIOS or firmware files are needed.
+## What it does
 
-## Run
+| | |
+|---|---|
+| 🎮 **Plays the game** | Both screens, mouse as the stylus, full screen, saving |
+| 🧢 **Your team at a glance** | Level, health, status, stats and moves, read live |
+| 🏅 **Your badges** | Johto and Kanto, lighting up as you win them |
+| 🔍 **Wild Pokémon details** | IVs, nature, ability and shininess before you catch it |
+| ✨ **Cheats and events** | Action Replay codes and Mystery Gift events |
+| 🛠️ **Debugger** | Registers, disassembly, breakpoints and memory viewer |
 
-On Windows, with [Rust](https://rust-lang.org) installed, put your `.nds` file in
-the project folder, then:
+![Three big cards on each side of the screens](docs/big-team.png)
+
+## Quick start
+
+You need Windows, [Rust](https://rust-lang.org), [Git](https://git-scm.com) and
+your own `.nds` file.
+
+```powershell
+git clone https://github.com/pllinasv/silverwing.git
+cd silverwing
+```
+
+Copy your `.nds` file into that `silverwing` folder, then:
 
 ```powershell
 cargo run --release -p silverwing
 ```
+
+The first build takes a few minutes.
+
+### Your ROM
+
+Silverwing does not download games. Dump the cartridge you own, with a modded DS
+or 3DS and a homebrew dumper. To check that the file is the right version
+(game code `IPGE`), put its name in place of `game.nds`:
+
+```powershell
+cargo run --release -p ds-tool -- info game.nds
+```
+
+## Status
+
+Early work in progress.
+
+- Works: the intro, the title screen, starting a game, walking, battles, saving
+  and continuing.
+- Not yet: sound, and some 3D effects such as fog and edge marking.
+- Wireless is only a stand-in: the game can start it, but nothing connects.
+- No Nintendo BIOS or firmware files are needed.
+
+## Controls
 
 | DS | Keyboard |
 |---|---|
@@ -33,14 +82,13 @@ cargo run --release -p silverwing
 | Start, Select | Enter, Backspace |
 | D-pad | Arrow keys |
 | Touch screen | Mouse on the bottom screen |
+| Change view | F2 |
+| Full screen, leave it | F11, Esc |
 
-Your save is kept in `saves/`, next to the game, as a raw 512 KB `.sav` file.
-The one from before you started the app is kept beside it as `.sav.bak`.
+## Views
 
-The window shows your game's own menu icon, read from the ROM.
-
-Your badges and team show beside the screens (US version). **F2**, or the
-**View** button, switches between four views:
+**F2**, or the **View** button, switches between four (team and badges need the
+US version):
 
 - **Badges**: Johto on one side, Kanto on the other, with your name and money.
 - **Team and badges** (the first one): your six Pokémon with level and health on
@@ -49,16 +97,23 @@ Your badges and team show beside the screens (US version). **F2**, or the
 - **Big team**: three on each side with stats, moves and held item.
 - **Just the game**.
 
-The team is drawn like the game's own team screen. The pictures and names are read from your own ROM when the app starts. **F11**
-switches full screen, and **Esc** leaves it.
+The team is drawn like the game's own team screen. The pictures and names are
+read from your own ROM when the app starts, and so is the window's icon.
+
+## Saves
+
+Your save is kept in `saves/`, next to the game, as a raw 512 KB `.sav` file.
+The one from before you started the app is kept beside it as `.sav.bak`. Let the
+game finish saving before you close the window.
+
+## Debug mode
 
 Tick **Debug mode** for cheats, registers, disassembly, breakpoints and a memory
 viewer.
 
-In Debug mode, **Show wild Pokémon details** tells you about a wild Pokémon
-while you battle it, before you catch it: its IVs, nature, ability, Hidden Power,
-held item, moves and whether it is shiny (US version). Trainers' Pokémon are left
-alone.
+**Show wild Pokémon details** tells you about a wild Pokémon while you battle it,
+before you catch it: its IVs, nature, ability, Hidden Power, held item, moves and
+whether it is shiny (US version). Trainers' Pokémon are left alone.
 
 The **Cheats** tab has ready made Action Replay codes and event gifts for the US
 version, and takes your own, which are kept in `saves/`. Codes can damage a save,

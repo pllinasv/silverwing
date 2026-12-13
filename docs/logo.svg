@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="180" viewBox="0 0 640 180" role="img" aria-label="Silverwing">
+  <defs>
+    <linearGradient id="silver" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.55" stop-color="#c3ccdb"/>
+      <stop offset="1" stop-color="#7f8ba3"/>
+    </linearGradient>
+    <linearGradient id="night" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2e426c"/>
+      <stop offset="1" stop-color="#161c30"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="180" rx="28" fill="url(#night)"/>
+  <!-- A wing of four feathers. -->
+  <g fill="url(#silver)">
+    <path d="M42 46 C92 30 150 40 192 72 C150 66 110 70 80 68 C62 66 48 58 42 46 Z"/>
+    <path d="M60 76 C100 72 148 76 188 82 C152 90 122 100 98 98 C80 96 66 88 60 76 Z"/>
+    <path d="M80 106 C112 104 148 96 182 92 C156 108 136 126 116 126 C100 126 86 118 80 106 Z"/>
+    <path d="M102 134 C126 130 150 118 174 103 C162 126 150 148 134 150 C120 152 108 146 102 134 Z"/>
+  </g>
+  <text x="216" y="104" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="68" font-weight="700" letter-spacing="1" fill="url(#silver)">Silverwing</text>
+  <text x="220" y="138" font-family="'Segoe UI', Helvetica, Arial, sans-serif" font-size="19" fill="#9fb0d6">A DS emulator written from scratch in Rust</text>
+</svg>
