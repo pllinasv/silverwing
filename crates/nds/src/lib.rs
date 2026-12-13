@@ -5,6 +5,7 @@
 
 mod bios;
 mod cart;
+pub mod cheats;
 mod chips;
 #[cfg(test)]
 mod demo;
@@ -59,6 +60,8 @@ pub struct Nds {
     pub mem: Shared,
     /// Stop before running the instruction at these (processor, address).
     pub breakpoints: Vec<(usize, u32)>,
+    /// Action Replay codes that are switched on; run once a frame.
+    pub cheats: Vec<cheats::Code>,
     /// Where the last [`Nds::run_frame`] stopped on a breakpoint.
     pub stopped: Option<(usize, u32)>,
 }
@@ -70,6 +73,7 @@ impl Nds {
             cpu: [Cpu::new(Arch::V5), Cpu::new(Arch::V4)],
             mem: Shared::new(rom.data().to_vec()),
             breakpoints: Vec::new(),
+            cheats: Vec::new(),
             stopped: None,
         };
         nds.mem
@@ -156,6 +160,12 @@ impl Nds {
         let mut resume = self.stopped.take();
         loop {
             let line = self.mem.line;
+            // The codes act at the start of vertical blank.
+            if line == 192 {
+                for code in &self.cheats {
+                    cheats::run(&mut self.mem, code);
+                }
+            }
             self.mem.begin_line(line);
             if !self.run_cycles(HDRAW_CYCLES, &mut resume) {
                 return;

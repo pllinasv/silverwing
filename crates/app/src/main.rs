@@ -3,12 +3,14 @@
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cheats;
 mod debugger;
 mod save;
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use cheats::Cheats;
 use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
 use ds_rom::banner::ICON_SIZE;
 use ds_rom::Rom;
@@ -44,6 +46,9 @@ struct App {
     running: bool,
     debug: bool,
     debugger: debugger::Debugger,
+    cheats: Cheats,
+    /// Which part of the debug panel is showing.
+    cheat_tab: bool,
     screens: Option<[TextureHandle; 2]>,
     next_frame: Instant,
     /// Frames emulated since `counted_from`, and the last rate worked out.
@@ -94,6 +99,8 @@ impl App {
             running: false,
             debug: false,
             debugger: debugger::Debugger::default(),
+            cheats: Cheats::default(),
+            cheat_tab: true,
             screens: None,
             next_frame: Instant::now(),
             frames: 0,
@@ -101,6 +108,7 @@ impl App {
             rate: 0.0,
         };
         app.load();
+        app.open_cheats();
         app
     }
 
@@ -111,6 +119,41 @@ impl App {
         };
         self.save_error = save.flush(nds).err();
         self.save_error.is_none()
+    }
+
+    fn open_cheats(&mut self) {
+        let (Some(game), Some(nds)) = (&self.game, &mut self.nds) else {
+            return;
+        };
+        // The four letter game code is at 0x0C of the header, left in memory.
+        let code: Vec<u8> = (0..4)
+            .map(|i| nds.mem.peek8(ds_nds::ARM9, 0x027F_FE0C + i))
+            .collect();
+        self.cheats = Cheats::open(game, &code);
+    }
+
+    /// Hand the ticked codes to the machine, keeping a copy of the save from
+    /// before the first of them.
+    fn apply_cheats(&mut self) {
+        let active = self.cheats.active();
+        if !active.is_empty() {
+            if !self.flush_save() {
+                return;
+            }
+            if let Some(game) = &self.game {
+                let save = SaveFile::path_for(game);
+                let copy = save.with_extension("sav.before-cheats");
+                if save.exists() && !copy.exists() {
+                    if let Err(e) = std::fs::copy(&save, &copy) {
+                        self.save_error = Some(format!("cannot copy the save: {e}"));
+                        return;
+                    }
+                }
+            }
+        }
+        if let Some(nds) = &mut self.nds {
+            nds.cheats = active;
+        }
     }
 
     /// Start the game from the beginning, looking for the ROM if need be.
@@ -133,6 +176,7 @@ impl App {
         match booted {
             Ok((mut nds, save)) => {
                 nds.breakpoints = breakpoints;
+                nds.cheats = self.cheats.active();
                 self.backed_up = true;
                 self.save = Some(save);
                 self.nds = Some(nds);
@@ -167,6 +211,7 @@ impl App {
                 if nds.stopped.is_some() {
                     self.running = false;
                     self.debug = true;
+                    self.cheat_tab = false;
                     self.debugger.show_stop(nds);
                 }
             }
@@ -207,12 +252,20 @@ impl App {
                 self.next_frame = Instant::now();
             }
             if ui.button("Restart").clicked() {
+                let first = self.nds.is_none();
                 self.load();
+                if first {
+                    self.open_cheats();
+                }
             }
             ui.separator();
             ui.checkbox(&mut self.debug, "Debug mode");
             if self.running {
                 ui.label(format!("{:.0} fps", self.rate));
+            }
+            let on = self.nds.as_ref().map_or(0, |n| n.cheats.len());
+            if on > 0 {
+                ui.colored_label(Color32::YELLOW, format!("{on} cheats on"));
             }
         });
         for error in [&self.error, &self.save_error].into_iter().flatten() {
@@ -284,7 +337,19 @@ impl eframe::App for App {
             egui::SidePanel::right("debugger")
                 .default_width(430.0)
                 .show(ctx, |ui| {
-                    if let Some(nds) = &mut self.nds {
+                    ui.horizontal(|ui| {
+                        ui.selectable_value(&mut self.cheat_tab, true, "Cheats");
+                        ui.selectable_value(&mut self.cheat_tab, false, "Code");
+                    });
+                    ui.separator();
+                    if self.cheat_tab {
+                        let changed = egui::ScrollArea::vertical()
+                            .show(ui, |ui| self.cheats.show(ui))
+                            .inner;
+                        if changed {
+                            self.apply_cheats();
+                        }
+                    } else if let Some(nds) = &mut self.nds {
                         if self.debugger.show(ui, nds, &mut self.running) {
                             self.next_frame = Instant::now();
                         }

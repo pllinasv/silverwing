@@ -39,7 +39,15 @@ The one from before you started the app is kept beside it as `.sav.bak`.
 
 The window shows your game's own menu icon, read from the ROM.
 
-Tick **Debug mode** for registers, disassembly, breakpoints and a memory viewer.
+Tick **Debug mode** for cheats, registers, disassembly, breakpoints and a memory
+viewer.
+
+The **Cheats** tab has ready made Action Replay codes and event gifts for the US
+version, and takes your own, which are kept in `saves/`. Codes can damage a save,
+so a copy named `.sav.before-cheats` is made before the first one is used. The
+ready made codes come from the
+[libretro database](https://github.com/libretro/libretro-database) and are
+licensed CC BY-SA 4.0.
 
 ## Layout
 
