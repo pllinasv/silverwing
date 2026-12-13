@@ -17,6 +17,9 @@ pub mod interrupt {
     pub const IPC_SYNC: u32 = 1 << 16;
     pub const IPC_SEND_EMPTY: u32 = 1 << 17;
     pub const IPC_RECEIVE: u32 = 1 << 18;
+    pub const CARD_DONE: u32 = 1 << 19;
+    pub const GXFIFO: u32 = 1 << 21;
+    pub const SPI: u32 = 1 << 23;
 }
 
 #[derive(Default)]
@@ -89,6 +92,8 @@ pub enum DmaStart {
     Immediate,
     VBlank,
     HBlank,
+    Card,
+    Geometry,
     Other,
 }
 
@@ -99,7 +104,7 @@ impl Dma {
         [self.source, self.target, self.control][(part / 4) as usize]
     }
 
-    /// Returns whether the transfer should run now.
+    /// Returns whether the transfer should be looked at now.
     pub fn write(&mut self, c: usize, part: u32, value: u32, mask: u32) -> bool {
         match part {
             0 => self.source = merge(self.source, value, mask),
@@ -110,24 +115,29 @@ impl Dma {
                 if self.control & !old & Self::ENABLE != 0 {
                     self.from = self.source;
                     self.to = self.target;
-                    return self.start(c) == DmaStart::Immediate;
+                    return matches!(
+                        self.start(c),
+                        DmaStart::Immediate | DmaStart::Card | DmaStart::Geometry
+                    );
                 }
             }
         }
         false
     }
 
-    fn start(&self, c: usize) -> DmaStart {
+    pub(crate) fn start(&self, c: usize) -> DmaStart {
         let mode = if c == ARM9 {
             (self.control >> 27) & 7
         } else {
             // The ARM7 has only the upper two bits: now, vblank, card, other.
-            [0, 1, 5, 7][((self.control >> 28) & 3) as usize]
+            [0, 1, 5, 6][((self.control >> 28) & 3) as usize]
         };
         match mode {
             0 => DmaStart::Immediate,
             1 => DmaStart::VBlank,
             2 => DmaStart::HBlank,
+            5 => DmaStart::Card,
+            7 => DmaStart::Geometry,
             _ => DmaStart::Other,
         }
     }
@@ -337,7 +347,11 @@ impl Shared {
         }
     }
 
+    #[inline]
     pub(crate) fn update_interrupts(&mut self, c: usize, cpu: &mut Cpu) {
+        if c == ARM9 && self.gpu3d.interrupt_due() {
+            self.irq[c].flags |= interrupt::GXFIFO;
+        }
         let irq = &mut self.irq[c];
         let pending = irq.enable & irq.flags != 0;
         if std::mem::take(&mut irq.halt_requested) {
@@ -419,6 +433,52 @@ impl Shared {
         }
     }
 
+    /// Start or finish a card command through the ROMCTRL register.
+    pub(crate) fn card_control(&mut self, c: usize, value: u32, mask: u32) {
+        let started = value & mask & 0x8000_0000 != 0;
+        // Bit 23 (data ready) is the card's.
+        self.cart.rom_control = merge(self.cart.rom_control, value, mask & !0x0080_0000);
+        if !started {
+            return;
+        }
+        self.cart.owner = c;
+        if self.cart.start(self.cart.rom_control) == 0 {
+            self.card_finished();
+        } else {
+            self.cart.rom_control |= 0x0080_0000;
+            self.card_dma();
+        }
+    }
+
+    pub(crate) fn card_word(&mut self) -> u32 {
+        let had_data = self.cart.remaining > 0;
+        let word = self.cart.next_word();
+        if had_data && self.cart.remaining == 0 {
+            self.card_finished();
+        }
+        word
+    }
+
+    fn card_finished(&mut self) {
+        self.cart.rom_control &= !0x8080_0000;
+        if self.cart.spi_control & 0x4000 != 0 {
+            self.raise(self.cart.owner, interrupt::CARD_DONE);
+        }
+    }
+
+    /// Let DMA channels waiting for card data drain it.
+    pub(crate) fn card_dma(&mut self) {
+        while self.cart.remaining > 0 {
+            let c = self.cart.owner;
+            let ready = (0..4).find(|&n| {
+                let dma = self.dma[c][n];
+                dma.control & Dma::ENABLE != 0 && dma.start(c) == DmaStart::Card
+            });
+            let Some(n) = ready else { break };
+            self.run_dma(c, n);
+        }
+    }
+
     fn start_dma(&mut self, when: DmaStart) {
         for c in 0..2 {
             for n in 0..4 {
@@ -452,6 +512,13 @@ impl Shared {
             for offset in [0x28, 0x2C, 0x38, 0x3C, 0x1028, 0x102C, 0x1038, 0x103C] {
                 self.reload_affine(offset);
             }
+        }
+        if line == 192 {
+            self.swap_3d();
+        }
+        // The hardware draws 3D a little before the frame that shows it.
+        if line == 214 {
+            self.render_3d();
         }
         if line == 192 {
             self.start_dma(DmaStart::VBlank);

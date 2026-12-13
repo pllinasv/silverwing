@@ -1,6 +1,8 @@
 //! Thumb decoding: each 16 bit instruction is expressed as the [`Instr`] that
 //! does the same thing.
 
+use std::sync::OnceLock;
+
 use crate::decode::ALWAYS;
 use crate::{AluOp, Arch, Instr, Offset, Operand, Shift, Width};
 
@@ -25,6 +27,14 @@ fn alu(op: AluOp, s: bool, rd: u8, rn: u8, operand: Operand) -> Instr {
         rn,
         operand,
     }
+}
+
+/// Every possible Thumb instruction, decoded once, so that running code does
+/// not decode it again and again.
+pub(crate) fn table(arch: Arch) -> &'static [(u8, Instr)] {
+    static TABLES: [OnceLock<Vec<(u8, Instr)>>; 2] = [OnceLock::new(), OnceLock::new()];
+    TABLES[usize::from(arch == Arch::V5)]
+        .get_or_init(|| (0..=u16::MAX).map(|i| decode_thumb(i, arch)).collect())
 }
 
 /// Returns the condition field and the instruction.

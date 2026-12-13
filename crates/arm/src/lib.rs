@@ -118,7 +118,12 @@ pub struct Cpu {
     pub halted: bool,
     /// Address and opcode of the latest undefined instruction, for debugging.
     pub last_undefined: Option<(u32, u32)>,
+    thumb_table: &'static [(u8, Instr)],
+    /// Recently decoded ARM instructions, found by their opcode.
+    arm_cache: Box<[(u32, u8, Instr); CACHE]>,
 }
+
+const CACHE: usize = 4096;
 
 impl Cpu {
     pub fn new(arch: Arch) -> Cpu {
@@ -138,6 +143,11 @@ impl Cpu {
             irq_line: false,
             halted: false,
             last_undefined: None,
+            thumb_table: thumb::table(arch),
+            arm_cache: {
+                let (cond, instr) = decode_arm(0, arch);
+                Box::new([(0, cond, instr); CACHE])
+            },
         }
     }
 
@@ -223,6 +233,7 @@ impl Cpu {
     }
 
     /// Run one instruction, or take a pending interrupt.
+    #[inline]
     pub fn step(&mut self, bus: &mut impl Bus) {
         if self.irq_line {
             // An interrupt ends a halt even while interrupts are masked.
@@ -241,13 +252,18 @@ impl Cpu {
             let opcode = bus.fetch16(addr);
             self.next_pc = addr.wrapping_add(2);
             self.r[15] = addr.wrapping_add(4);
-            let (cond, instr) = decode_thumb(opcode, self.arch);
+            let (cond, instr) = self.thumb_table[usize::from(opcode)];
             self.execute(bus, cond, instr, opcode.into());
         } else {
             let opcode = bus.fetch32(addr);
             self.next_pc = addr.wrapping_add(4);
             self.r[15] = addr.wrapping_add(8);
-            let (cond, instr) = decode_arm(opcode, self.arch);
+            let slot = (opcode ^ opcode >> 12 ^ opcode >> 22) as usize % CACHE;
+            let (cached, mut cond, mut instr) = self.arm_cache[slot];
+            if cached != opcode {
+                (cond, instr) = decode_arm(opcode, self.arch);
+                self.arm_cache[slot] = (opcode, cond, instr);
+            }
             self.execute(bus, cond, instr, opcode);
         }
     }

@@ -14,6 +14,9 @@ pub enum Region {
     BgExtPaletteB,
     ObjExtPaletteA,
     ObjExtPaletteB,
+    /// The 3D engine's pictures and their colors.
+    Texture,
+    TexturePalette,
 }
 
 const PAGE: usize = 0x4000;
@@ -28,7 +31,7 @@ const SIZE: [usize; 9] = [
 pub struct Vram {
     data: Vec<u8>,
     /// For each region, the bank pages behind each 16 KB of it.
-    pages: [Vec<Vec<usize>>; 10],
+    pages: [Vec<Vec<usize>>; 12],
     control: [u8; 9],
 }
 
@@ -76,7 +79,9 @@ impl Vram {
                 (8, 1) => Some((BgB, 0x8000)),
                 (8, 2) => Some((ObjB, 0)),
                 (8, 3) => Some((ObjExtPaletteB, 0)),
-                // Texture memory arrives with the 3D engine.
+                (0..=3, 3) => Some((Texture, 0x20000 * offset)),
+                (4, 3) => Some((TexturePalette, 0)),
+                (5 | 6, 3) => Some((TexturePalette, small)),
                 _ => None,
             };
             let Some((region, start)) = target else {

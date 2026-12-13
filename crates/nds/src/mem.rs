@@ -2,6 +2,9 @@
 
 use ds_arm::{Bus, CoprocReg, Cpu};
 
+use crate::cart::Cart;
+use crate::chips::{Rtc, Spi};
+use crate::gpu3d::Gpu3d;
 use crate::hw::{Dma, Ipc, Irq, Math, Timer};
 use crate::vram::{Region, Vram};
 use crate::{bios, ARM7, ARM9, SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -47,6 +50,10 @@ pub struct Shared {
     pub(crate) dma: [[Dma; 4]; 2],
     pub(crate) ipc: Ipc,
     pub(crate) math: Math,
+    pub(crate) gpu3d: Gpu3d,
+    pub(crate) cart: Cart,
+    pub(crate) spi: Spi,
+    pub(crate) rtc: Rtc,
     /// Inside a BIOS wait for an interrupt.
     pub(crate) waiting: [bool; 2],
     pub(crate) dispstat: [u16; 2],
@@ -60,7 +67,7 @@ pub struct Shared {
 }
 
 impl Shared {
-    pub(crate) fn new() -> Shared {
+    pub(crate) fn new(rom: Vec<u8>) -> Shared {
         let mut mem = Shared {
             main: vec![0; 0x40_0000],
             wram: vec![0; 0x8000],
@@ -85,6 +92,10 @@ impl Shared {
             dma: Default::default(),
             ipc: Ipc::default(),
             math: Math::default(),
+            gpu3d: Gpu3d::default(),
+            cart: Cart::new(rom),
+            spi: Spi::new(),
+            rtc: Rtc::default(),
             waiting: [false; 2],
             dispstat: [0; 2],
             line: 0,
@@ -274,21 +285,27 @@ pub(crate) struct CpuBus<'a> {
 }
 
 impl Bus for CpuBus<'_> {
+    #[inline]
     fn read8(&mut self, addr: u32) -> u8 {
         self.mem.read8(self.c, addr)
     }
+    #[inline]
     fn read16(&mut self, addr: u32) -> u16 {
         self.mem.read16(self.c, addr)
     }
+    #[inline]
     fn read32(&mut self, addr: u32) -> u32 {
         self.mem.read32(self.c, addr)
     }
+    #[inline]
     fn write8(&mut self, addr: u32, value: u8) {
         self.mem.write8(self.c, addr, value);
     }
+    #[inline]
     fn write16(&mut self, addr: u32, value: u16) {
         self.mem.write16(self.c, addr, value);
     }
+    #[inline]
     fn write32(&mut self, addr: u32, value: u32) {
         self.mem.write32(self.c, addr, value);
     }

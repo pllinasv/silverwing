@@ -1,5 +1,5 @@
 //! The two 2D graphics engines, drawing one scanline at a time.
-//! Not yet emulated: the 3D layer, display capture and mosaic.
+//! Not yet emulated: mosaic and main memory display.
 
 use crate::vram::Region;
 use crate::{Shared, SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -108,7 +108,11 @@ impl Shared {
         let a_on_top = self.reg16(0x304) & 0x8000 != 0;
         for engine in ENGINES {
             let mut out = [0u16; SCREEN_WIDTH];
-            self.engine_line(engine, y, &mut out);
+            let mut composed = [0u16; SCREEN_WIDTH];
+            self.engine_line(engine, y, &mut out, &mut composed);
+            if engine.index == 0 {
+                self.capture_line(y, &composed);
+            }
             let screen = usize::from((engine.index == 0) != a_on_top);
             let row = &mut self.screens[screen][y * SCREEN_WIDTH..][..SCREEN_WIDTH];
             for (pixel, color) in row.iter_mut().zip(out) {
@@ -118,12 +122,18 @@ impl Shared {
         debug_assert!(y < SCREEN_HEIGHT);
     }
 
-    fn engine_line(&mut self, e: Engine, y: usize, out: &mut Line) {
+    /// `composed` receives the layered picture before display modes and
+    /// brightness, which is what display capture records.
+    fn engine_line(&mut self, e: Engine, y: usize, out: &mut Line, composed: &mut Line) {
         let control = self.reg32(e.regs);
         let mode = (control >> 16) & if e.index == 0 { 3 } else { 1 };
+        let capturing = e.index == 0 && self.reg32(0x64) & 0x8000_0000 != 0;
+        if mode == 1 || capturing {
+            self.compose(e, y, control, composed);
+        }
         match mode {
             0 => out.fill(0x7FFF),
-            1 => self.compose(e, y, control, out),
+            1 => *out = *composed,
             // Show a video memory bank directly.
             2 => {
                 let bank = ((control >> 18) & 3) as usize;
@@ -153,6 +163,8 @@ impl Shared {
         }
         let mut layers = [[0u16; SCREEN_WIDTH]; 4];
         let mut priority = [0u8; 4];
+        // Coverage of the 3D pixels, 0 where BG0 is not 3D.
+        let mut alpha_3d = [0u8; SCREEN_WIDTH];
         let bg_mode = control & 7;
         for bg in 0..4 {
             if control & (0x100 << bg) == 0 {
@@ -172,6 +184,7 @@ impl Shared {
             };
             // BG0 shows the 3D picture instead on engine A.
             if bg == 0 && e.index == 0 && control & 8 != 0 {
+                self.line_3d(y, &mut layers[0], &mut alpha_3d);
                 continue;
             }
             match kind {
@@ -194,7 +207,77 @@ impl Shared {
         if control & 0x1000 != 0 {
             self.sprite_line(e, y, control, &mut sprites);
         }
-        self.mix(e, y, control, &layers, priority, &sprites, out);
+        self.mix(e, y, control, &layers, &alpha_3d, priority, &sprites, out);
+    }
+
+    /// The 3D picture, shifted by BG0's horizontal scroll.
+    fn line_3d(&mut self, y: usize, line: &mut Line, alpha: &mut [u8; SCREEN_WIDTH]) {
+        if self.gpu3d.frame.is_empty() {
+            return;
+        }
+        let scroll = usize::from(self.reg16(0x10) & 0x1FF);
+        for x in 0..SCREEN_WIDTH {
+            let from = (x + scroll) & 0x1FF;
+            if from >= SCREEN_WIDTH {
+                continue;
+            }
+            let pixel = self.gpu3d.frame[y * SCREEN_WIDTH + from];
+            if pixel.alpha != 0 {
+                line[x] = pixel.color | OPAQUE;
+                alpha[x] = pixel.alpha;
+            }
+        }
+    }
+
+    /// Record a line of engine A's picture into video memory (DISPCAPCNT).
+    fn capture_line(&mut self, y: usize, composed: &Line) {
+        let capture = self.reg32(0x64);
+        if capture & 0x8000_0000 == 0 {
+            return;
+        }
+        let (width, height) =
+            [(128, 128), (256, 64), (256, 128), (256, 192)][((capture >> 20) & 3) as usize];
+        if y >= height {
+            return;
+        }
+        let control = self.reg32(0);
+        let bank = ((capture >> 16) & 3) as usize * 0x20000;
+        let write = ((capture >> 18) & 3) as usize * 0x8000;
+        let read_bank = ((control >> 18) & 3) as usize * 0x20000;
+        let read = ((capture >> 26) & 3) as usize * 0x8000;
+        let eva = ((capture & 31) as u16).min(16);
+        let evb = (((capture >> 8) & 31) as u16).min(16);
+        let from_3d = capture & (1 << 24) != 0;
+        let source = (capture >> 29) & 3;
+
+        for (x, &composed) in composed.iter().enumerate().take(width) {
+            let a = if from_3d {
+                let p = self.gpu3d.frame.get(y * SCREEN_WIDTH + x);
+                p.filter(|p| p.alpha != 0).map_or(0, |p| p.color | OPAQUE)
+            } else {
+                composed | OPAQUE
+            };
+            let at = (read + (y * SCREEN_WIDTH + x) * 2) & 0x1FFFF;
+            let b = self.vram.read16(Region::Lcdc, read_bank + at);
+            let color = match source {
+                0 => a,
+                1 => b,
+                _ => {
+                    let wa = if a & OPAQUE != 0 { eva } else { 0 };
+                    let wb = if b & OPAQUE != 0 { evb } else { 0 };
+                    let opaque = if wa + wb > 0 { OPAQUE } else { 0 };
+                    blend(a, b, wa, wb) | opaque
+                }
+            };
+            let at = (write + (y * width + x) * 2) & 0x1FFFF;
+            for (i, byte) in color.to_le_bytes().into_iter().enumerate() {
+                self.vram.write8(Region::Lcdc, bank + at + i, byte);
+            }
+        }
+        if y == height - 1 {
+            // The capture is complete.
+            self.regs[0x67] &= 0x7F;
+        }
     }
 
     fn color(&self, offset: usize) -> u16 {
@@ -520,6 +603,7 @@ impl Shared {
         y: usize,
         control: u32,
         layers: &[Line; 4],
+        alpha_3d: &[u8; SCREEN_WIDTH],
         priority: [u8; 4],
         sprites: &Sprites,
         out: &mut Line,
@@ -575,6 +659,10 @@ impl Shared {
                     a => (a, 16 - a),
                 };
                 blend(top_color, under_color, a, b)
+            } else if top == 0 && alpha_3d[x] != 0 && alpha_3d[x] < 31 && is_second {
+                // See-through 3D pixels blend by their own alpha.
+                let a = u16::from(alpha_3d[x]).div_ceil(2);
+                blend(top_color, under_color, a, 16 - a)
             } else if allowed & 0x20 != 0 && is_first {
                 match (effects >> 6) & 3 {
                     1 if is_second => blend(top_color, under_color, eva, evb),

@@ -27,16 +27,23 @@ pub fn run(
     }
 
     let mut nds = Nds::boot(rom)?;
-    nds.set_keys(keys);
     let started = Instant::now();
-    for _ in 0..frames {
+    // Extra pictures along the way, named after their frame number.
+    let every = std::env::var("SHOT_EVERY")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .filter(|&n| n > 0);
+    for frame in 1..=frames {
+        // Tap the buttons, so that menus see them pressed again and again.
+        nds.set_keys(if frame % 40 < 4 { keys } else { 0 });
         nds.run_frame();
+        if every.is_some_and(|n| frame % n == 0) {
+            save(&nds, &out.with_extension(format!("{frame}.png")))?;
+        }
     }
     let seconds = started.elapsed().as_secs_f64();
 
-    let mut pixels = nds.screen_top().to_vec();
-    pixels.extend_from_slice(nds.screen_bottom());
-    std::fs::write(out, png(&pixels, SCREEN_WIDTH, SCREEN_HEIGHT * 2))?;
+    save(&nds, out)?;
 
     println!(
         "{frames} frames in {seconds:.2} s ({:.0} per second)",
@@ -54,6 +61,12 @@ pub fn run(
         println!("missing BIOS function {number:#X} on processor {c}");
     }
     Ok(())
+}
+
+fn save(nds: &Nds, path: &Path) -> std::io::Result<()> {
+    let mut pixels = nds.screen_top().to_vec();
+    pixels.extend_from_slice(nds.screen_bottom());
+    std::fs::write(path, png(&pixels, SCREEN_WIDTH, SCREEN_HEIGHT * 2))
 }
 
 /// An uncompressed PNG, enough for a screenshot.

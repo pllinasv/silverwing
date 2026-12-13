@@ -112,6 +112,20 @@ pub(crate) fn call(mem: &mut Shared, c: usize, cpu: &mut Cpu, number: u32) {
             cpu.r[0] = crc.into();
         }
         0x0F => cpu.r[0] = 0, // IsDebugger
+        // Tables for the sound driver: sine, pitch and volume.
+        0x1A => {
+            let angle = f64::from(r0.min(63)) * std::f64::consts::PI / 128.0;
+            cpu.r[0] = (angle.sin() * 32768.0) as u32;
+        }
+        0x1B => {
+            let octaves = f64::from(r0.min(767)) / 768.0;
+            cpu.r[0] = ((octaves.exp2() - 1.0) * 65536.0).round() as u32;
+        }
+        // An approximation of the real volume curve (0 to 127).
+        0x1C => {
+            let tenths_db = f64::from(r0.min(723)) - 723.0;
+            cpu.r[0] = (10f64.powf(tenths_db / 200.0) * 127.0).round() as u32;
+        }
         0x11 | 0x12 => {
             let data = unpack_lz77(mem, c, r0);
             store(mem, c, r1, &data, number == 0x12);

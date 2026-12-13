@@ -226,12 +226,24 @@ impl App {
             .min((space.y - gap) / (SCREEN_HEIGHT * 2) as f32)
             .max(0.5);
         let size = egui::vec2(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32) * scale;
+        let mut pen = None;
         ui.vertical_centered(|ui| {
             ui.spacing_mut().item_spacing.y = gap;
-            for texture in self.screens.iter().flatten() {
-                ui.image((texture.id(), size));
+            for (i, texture) in self.screens.iter().flatten().enumerate() {
+                let image = egui::Image::new((texture.id(), size)).sense(egui::Sense::drag());
+                let response = ui.add(image);
+                // The bottom screen is touched with the mouse button held.
+                if i == 1 && response.is_pointer_button_down_on() {
+                    if let Some(at) = response.interact_pointer_pos() {
+                        let at = (at - response.rect.min) / scale;
+                        pen = Some((at.x.clamp(0.0, 255.0) as u8, at.y.clamp(0.0, 191.0) as u8));
+                    }
+                }
             }
         });
+        if let Some(nds) = &mut self.nds {
+            nds.set_pen(pen);
+        }
     }
 }
 

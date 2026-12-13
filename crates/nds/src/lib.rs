@@ -1,10 +1,13 @@
 //! The DS machine: two processors, their memory and hardware, and the timing
 //! that ties them together. Register layouts follow GBATEK.
 //!
-//! Timing is approximate: every instruction counts as one cycle.
+//! Timing is approximate: every instruction is given the same average time.
 
 mod bios;
+mod cart;
+mod chips;
 pub mod demo;
+mod gpu3d;
 mod hw;
 mod io;
 mod mem;
@@ -63,7 +66,7 @@ impl Nds {
     pub fn boot(rom: &Rom) -> Result<Nds, ds_rom::Error> {
         let mut nds = Nds {
             cpu: [Cpu::new(Arch::V5), Cpu::new(Arch::V4)],
-            mem: Shared::new(),
+            mem: Shared::new(rom.data().to_vec()),
             breakpoints: Vec::new(),
             stopped: None,
         };
@@ -74,8 +77,10 @@ impl Nds {
         let header = &rom.data()[..rom.data().len().min(0x170)];
         nds.mem.load(ARM9, 0x027F_FE00, header);
         for addr in [0x027F_F800u32, 0x027F_F804, 0x027F_FC00, 0x027F_FC04] {
-            nds.mem.load(ARM9, addr, &0x0000_7FC2u32.to_le_bytes());
+            nds.mem.load(ARM9, addr, &cart::CHIP_ID.to_le_bytes());
         }
+        nds.mem
+            .load(ARM9, 0x027F_FC80, &chips::user_settings()[..0x70]);
 
         let stacks = [
             [0x0300_2F7C, 0x0300_3F80, 0x0300_3FC0],
@@ -100,6 +105,11 @@ impl Nds {
     /// Which buttons are held, using the bits in [`key`].
     pub fn set_keys(&mut self, keys: u16) {
         self.mem.keys = keys;
+    }
+
+    /// Where the pen touches the bottom screen, if it does.
+    pub fn set_pen(&mut self, pen: Option<(u8, u8)>) {
+        self.mem.spi.pen = pen;
     }
 
     pub fn screen_top(&self) -> &[u32] {
@@ -145,8 +155,9 @@ impl Nds {
         while left > 0 {
             let slice = left.min(SLICE);
             left -= slice;
-            // The ARM9 runs at twice the system clock.
-            for (c, count) in [(ARM9, slice * 2), (ARM7, slice)] {
+            // Real instructions take longer than one cycle: the ARM9 (66 MHz)
+            // manages about one per system clock, the ARM7 (33 MHz) half.
+            for (c, count) in [(ARM9, slice), (ARM7, slice / 2)] {
                 let watched = self.breakpoints.iter().any(|b| b.0 == c);
                 for _ in 0..count {
                     self.mem.update_interrupts(c, &mut self.cpu[c]);
