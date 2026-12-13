@@ -12,6 +12,8 @@ use eframe::egui::{self, Color32, RichText};
 const READY_MADE: &str = include_str!("../codes/soulsilver-usa.txt");
 /// The game code the ready made codes were written for.
 const GAME_CODE: &[u8] = b"IPGE";
+/// The heading of the event gifts.
+const EVENTS: &str = "Events (Mystery Gift)";
 
 struct Cheat {
     name: String,
@@ -20,7 +22,8 @@ struct Cheat {
     text: String,
     code: Code,
     on: bool,
-    event: bool,
+    /// The heading it goes under; empty for the player's own.
+    group: String,
     own: bool,
 }
 
@@ -37,10 +40,10 @@ pub struct Cheats {
 /// Lists of codes: `== group`, `[name]`, `> hint`, then pairs of words.
 fn read_list(text: &str, own: bool) -> Vec<Cheat> {
     let mut list: Vec<Cheat> = Vec::new();
-    let mut event = false;
+    let mut group = String::new();
     for line in text.lines().map(str::trim) {
-        if let Some(group) = line.strip_prefix("== ") {
-            event = group == "events";
+        if let Some(heading) = line.strip_prefix("== ") {
+            group = heading.into();
         } else if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
             list.push(Cheat {
                 name: name.into(),
@@ -48,7 +51,7 @@ fn read_list(text: &str, own: bool) -> Vec<Cheat> {
                 text: String::new(),
                 code: Code::new(),
                 on: false,
-                event,
+                group: group.clone(),
                 own,
             });
         } else if let Some(cheat) = list.last_mut() {
@@ -128,32 +131,50 @@ impl Cheats {
         }
         ui.label("Codes can damage a save. A copy is made before the first one.");
 
-        let groups = [
-            ("Cheats", false, false),
-            ("Events (Mystery Gift)", true, false),
-            ("Your codes", false, true),
-        ];
-        for (title, event, own) in groups {
-            ui.separator();
-            ui.strong(title);
-            if event {
-                let how = "Tick one, press {Select}, then talk to the delivery man in a Poké Mart.";
-                ui.label(keys.explain(how));
+        // The headings in the order of the list, then the player's own.
+        let mut headings: Vec<&str> = Vec::new();
+        for cheat in self.list.iter().filter(|c| !c.own) {
+            if !headings.contains(&cheat.group.as_str()) {
+                headings.push(&cheat.group);
             }
-            for (i, cheat) in self.list.iter_mut().enumerate() {
-                if cheat.own != own || (!own && cheat.event != event) {
-                    continue;
-                }
-                ui.horizontal(|ui| {
-                    changed |= ui.checkbox(&mut cheat.on, &cheat.name).changed();
-                    if own && ui.small_button("remove").clicked() {
-                        remove = Some(i);
+        }
+        let headings: Vec<(String, bool)> = headings
+            .into_iter()
+            .map(|h| (h.to_string(), false))
+            .chain([("Your codes".to_string(), true)])
+            .collect();
+        for (heading, own) in headings {
+            let list = &mut self.list;
+            let belongs = |c: &Cheat| c.own == own && (own || c.group == heading);
+            // Says how many are ticked, so none is forgotten when folded away.
+            let on = list.iter().filter(|c| belongs(c) && c.on).count();
+            let title = match on {
+                0 => heading.clone(),
+                n => format!("{heading} ({n} on)"),
+            };
+            egui::CollapsingHeader::new(title)
+                .id_salt(&heading)
+                .default_open(own || heading == "Basics" || heading == "Speed")
+                .show(ui, |ui| {
+                    if heading == EVENTS {
+                        let how = "Tick one, press {Select}, then talk to the delivery man in a Poké Mart.";
+                        ui.label(keys.explain(how));
+                    }
+                    for (i, cheat) in list.iter_mut().enumerate() {
+                        if !belongs(cheat) {
+                            continue;
+                        }
+                        ui.horizontal(|ui| {
+                            changed |= ui.checkbox(&mut cheat.on, &cheat.name).changed();
+                            if own && ui.small_button("remove").clicked() {
+                                remove = Some(i);
+                            }
+                        });
+                        if !cheat.hint.is_empty() {
+                            ui.label(RichText::new(keys.explain(&cheat.hint)).small().weak());
+                        }
                     }
                 });
-                if !cheat.hint.is_empty() {
-                    ui.label(RichText::new(keys.explain(&cheat.hint)).small().weak());
-                }
-            }
         }
 
         ui.add_space(8.0);
@@ -196,7 +217,7 @@ impl Cheats {
             text: text.collect(),
             code,
             on: true,
-            event: false,
+            group: String::new(),
             own: true,
         });
         self.message = self.store().err().map(|e| format!("cannot save: {e}"));
@@ -215,7 +236,7 @@ mod tests {
         let names = READY_MADE.lines().filter(|l| l.starts_with('[')).count();
         let list = read_list(READY_MADE, false);
         assert_eq!(list.len(), names);
-        assert_eq!(list.iter().filter(|c| c.event).count(), 5);
+        assert_eq!(list.iter().filter(|c| c.group == EVENTS).count(), 5);
     }
 
     #[test]
