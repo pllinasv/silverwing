@@ -7,6 +7,7 @@ mod art;
 mod cheats;
 mod debugger;
 mod dex;
+mod keys;
 mod panel;
 mod party;
 mod save;
@@ -21,31 +22,17 @@ use std::time::{Duration, Instant};
 
 use art::Art;
 use cheats::Cheats;
-use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
+use ds_nds::{Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
 use ds_rom::banner::ICON_SIZE;
 use ds_rom::Rom;
 use eframe::egui::{self, Color32, ColorImage, Key, TextureHandle, TextureOptions};
+use keys::Keys;
 use save::SaveFile;
 use team::Member;
 use trainer::Badges;
 use view::{Layout, Regions, View};
 
 const FRAME: Duration = Duration::from_nanos(16_715_000); // 59.8 per second
-
-const KEYS: [(Key, u16); 12] = [
-    (Key::X, key::A),
-    (Key::Z, key::B),
-    (Key::S, key::X),
-    (Key::A, key::Y),
-    (Key::Q, key::L),
-    (Key::W, key::R),
-    (Key::Enter, key::START),
-    (Key::Backspace, key::SELECT),
-    (Key::ArrowUp, key::UP),
-    (Key::ArrowDown, key::DOWN),
-    (Key::ArrowLeft, key::LEFT),
-    (Key::ArrowRight, key::RIGHT),
-];
 
 struct App {
     /// The ROM being played.
@@ -70,6 +57,7 @@ struct App {
     /// The member shown up close.
     chosen: Option<usize>,
     view: View,
+    keys: Keys,
     /// The pictures from the ROM, once looked for.
     art: Option<Option<Art>>,
     /// A short message over the screens, and when it goes away.
@@ -132,6 +120,7 @@ impl App {
             show_wild: false,
             chosen: None,
             view: View::default(),
+            keys: Keys::default(),
             art: None,
             notice: None,
             screens: None,
@@ -165,6 +154,7 @@ impl App {
         self.cheats = Cheats::open(game, &code);
         self.badges = Badges::open(game);
         self.view = View::open(game);
+        self.keys = Keys::open(game);
         self.wild = wild::Watch::open(game);
     }
 
@@ -262,11 +252,7 @@ impl App {
 
     fn emulate(&mut self, ctx: &egui::Context) {
         let Some(nds) = &mut self.nds else { return };
-        let keys = ctx.input(|input| {
-            KEYS.iter()
-                .filter(|(k, _)| input.key_down(*k))
-                .fold(0, |all, (_, bit)| all | bit)
-        });
+        let keys = ctx.input(|input| self.keys.held(input));
         // Keys typed into a text box are not for the game.
         nds.set_keys(if ctx.wants_keyboard_input() { 0 } else { keys });
 
@@ -336,6 +322,7 @@ impl App {
                 App::toggle_full_screen(ui.ctx());
             }
             self.view.menu(ui);
+            self.keys.button(ui);
             ui.separator();
             ui.checkbox(&mut self.debug, "Debug mode");
             if self.running {
@@ -510,6 +497,7 @@ impl App {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.keys.window(ctx);
         self.emulate(ctx);
         self.keep_save(ctx);
         self.watch_game();
@@ -556,7 +544,7 @@ impl eframe::App for App {
                     ui.separator();
                     if self.cheat_tab {
                         let changed = egui::ScrollArea::vertical()
-                            .show(ui, |ui| self.cheats.show(ui))
+                            .show(ui, |ui| self.cheats.show(ui, &self.keys))
                             .inner;
                         if changed {
                             self.apply_cheats();

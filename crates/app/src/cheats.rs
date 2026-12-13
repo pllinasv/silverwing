@@ -5,6 +5,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::keys::Keys;
 use ds_nds::cheats::{parse, Code};
 use eframe::egui::{self, Color32, RichText};
 
@@ -119,7 +120,7 @@ impl Cheats {
     }
 
     /// Returns whether the set of active codes changed.
-    pub fn show(&mut self, ui: &mut egui::Ui) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui, keys: &Keys) -> bool {
         let mut changed = false;
         let mut remove = None;
         if let Some(message) = &self.message {
@@ -136,7 +137,8 @@ impl Cheats {
             ui.separator();
             ui.strong(title);
             if event {
-                ui.label("Tick one, press Select (Backspace), then talk to the delivery man in a Poké Mart.");
+                let how = "Tick one, press {Select}, then talk to the delivery man in a Poké Mart.";
+                ui.label(keys.explain(how));
             }
             for (i, cheat) in self.list.iter_mut().enumerate() {
                 if cheat.own != own || (!own && cheat.event != event) {
@@ -149,7 +151,7 @@ impl Cheats {
                     }
                 });
                 if !cheat.hint.is_empty() {
-                    ui.label(RichText::new(&cheat.hint).small().weak());
+                    ui.label(RichText::new(keys.explain(&cheat.hint)).small().weak());
                 }
             }
         }

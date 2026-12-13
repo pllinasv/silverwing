@@ -74,16 +74,19 @@ Early work in progress.
 
 ## Controls
 
-| DS | Keyboard |
+| DS | Keyboard (default) |
 |---|---|
-| A, B | X, Z |
-| X, Y | S, A |
-| L, R | Q, W |
+| D-pad | W, A, S, D |
+| A, B | L, K |
+| X, Y | I, J |
+| L, R | Q, E |
 | Start, Select | Enter, Backspace |
-| D-pad | Arrow keys |
 | Touch screen | Mouse on the bottom screen |
 | Change view | F2 |
 | Full screen, leave it | F11, Esc |
+
+The **Keys** button changes any of them, or switches to the arrow keys (with Z, X,
+A, S, Q and W for the buttons). Your choice is kept in `saves/`.
 
 ## Views
 
