@@ -12,6 +12,7 @@ mod panel;
 mod party;
 mod save;
 mod shell;
+mod spawn;
 mod team;
 mod trainer;
 mod view;
@@ -185,7 +186,8 @@ impl App {
             }
         }
         if let Some(nds) = &mut self.nds {
-            nds.cheats = active;
+            nds.temporary = self.cheats.temporary();
+            nds.set_cheats(active);
         }
     }
 
@@ -242,7 +244,8 @@ impl App {
         match booted {
             Ok((mut nds, save)) => {
                 nds.breakpoints = breakpoints;
-                nds.cheats = self.cheats.active();
+                nds.temporary = self.cheats.temporary();
+                nds.set_cheats(self.cheats.active());
                 self.backed_up = true;
                 self.save = Some(save);
                 self.nds = Some(nds);
@@ -551,7 +554,11 @@ impl eframe::App for App {
                     ui.separator();
                     if self.cheat_tab {
                         let changed = egui::ScrollArea::vertical()
-                            .show(ui, |ui| self.cheats.show(ui, &self.keys))
+                            .show(ui, |ui| {
+                                let dex = self.art.iter().flatten().find_map(|a| a.dex.as_ref());
+                                let dex = dex.map(|(dex, _)| dex);
+                                self.cheats.show(ui, &self.keys, dex)
+                            })
                             .inner;
                         if changed {
                             self.apply_cheats();

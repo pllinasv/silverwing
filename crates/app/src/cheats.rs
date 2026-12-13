@@ -5,13 +5,18 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::dex::Dex;
 use crate::keys::Keys;
+use crate::spawn::Spawn;
 use ds_nds::cheats::{parse, Code};
 use eframe::egui::{self, Color32, RichText};
 
 const READY_MADE: &str = include_str!("../codes/soulsilver-usa.txt");
 /// The game code the ready made codes were written for.
 const GAME_CODE: &[u8] = b"IPGE";
+/// Ready made codes that are also offered beside the chosen wild Pokémon.
+const SHINY: &str = "Wild Pokemon are shiny";
+const PERFECT: &str = "Wild Pokemon have perfect IVs";
 /// The heading of the event gifts.
 const EVENTS: &str = "Events (Mystery Gift)";
 
@@ -30,6 +35,7 @@ struct Cheat {
 #[derive(Default)]
 pub struct Cheats {
     list: Vec<Cheat>,
+    spawn: Spawn,
     /// Where the player's own codes are stored.
     file: Option<PathBuf>,
     new_name: String,
@@ -103,7 +109,14 @@ impl Cheats {
             .iter()
             .filter(|c| c.on)
             .map(|c| c.code.clone())
+            .chain(self.spawn.code(self.ticked(SHINY)))
             .collect()
+    }
+
+    /// Those of the active codes that leave nothing behind when switched off:
+    /// the chosen wild Pokémon only borrows the area's list.
+    pub fn temporary(&self) -> Vec<Code> {
+        self.spawn.code(self.ticked(SHINY)).into_iter().collect()
     }
 
     fn store(&self) -> io::Result<()> {
@@ -122,14 +135,44 @@ impl Cheats {
         fs::write(file, text)
     }
 
+    /// Whether the ready made code of this name is on.
+    fn ticked(&self, name: &str) -> bool {
+        self.list.iter().any(|c| !c.own && c.on && c.name == name)
+    }
+
+    /// The choice of a wild Pokémon, with the codes that go well with it.
+    fn show_spawn(&mut self, ui: &mut egui::Ui, dex: Option<&Dex>) -> bool {
+        let shiny = self.ticked(SHINY);
+        let mut changed = self.spawn.show(ui, dex, shiny);
+        for (name, label) in [(SHINY, "Shiny"), (PERFECT, "Perfect IVs")] {
+            let found = self.list.iter_mut().find(|c| !c.own && c.name == name);
+            if let Some(cheat) = found {
+                changed |= ui.checkbox(&mut cheat.on, label).changed();
+            }
+        }
+        let note = "Grass, caves, water and fishing. \
+                    A shiny one gets a random nature.";
+        ui.label(RichText::new(note).small().weak());
+        changed
+    }
+
     /// Returns whether the set of active codes changed.
-    pub fn show(&mut self, ui: &mut egui::Ui, keys: &Keys) -> bool {
+    pub fn show(&mut self, ui: &mut egui::Ui, keys: &Keys, dex: Option<&Dex>) -> bool {
         let mut changed = false;
         let mut remove = None;
         if let Some(message) = &self.message {
             ui.colored_label(Color32::LIGHT_RED, message);
         }
         ui.label("Codes can damage a save. A copy is made before the first one.");
+        let kept = "Unticking stops a code. Money, items and other things it gave stay.";
+        ui.label(RichText::new(kept).small().weak());
+
+        // Built from the ready made codes, so only where those are.
+        if self.list.iter().any(|c| !c.own) {
+            egui::CollapsingHeader::new("Choose a wild Pokémon")
+                .default_open(true)
+                .show(ui, |ui| changed |= self.show_spawn(ui, dex));
+        }
 
         // The headings in the order of the list, then the player's own.
         let mut headings: Vec<&str> = Vec::new();
@@ -233,6 +276,9 @@ mod tests {
 
     #[test]
     fn ready_made_codes_all_parse() {
+        assert!([SHINY, PERFECT]
+            .iter()
+            .all(|n| read_list(READY_MADE, false).iter().any(|c| c.name == *n)));
         let names = READY_MADE.lines().filter(|l| l.starts_with('[')).count();
         let list = read_list(READY_MADE, false);
         assert_eq!(list.len(), names);

@@ -132,6 +132,10 @@ viewer.
 before you catch it: its IVs, nature, ability, Hidden Power, held item, moves and
 whether it is shiny (US version). Trainers' Pokémon are left alone.
 
+At the top of the **Cheats** tab, **Choose a wild Pokémon** takes a Pokédex number
+and makes that one appear in the grass, caves, water or when fishing, at the level
+and nature you pick, shiny or with perfect IVs if you like.
+
 The **Cheats** tab has ready made Action Replay codes and event gifts for the US
 version, grouped by topic: faster walking and text, more experience, battle and
 world codes, items, Pokédex and rebattling the legendaries. It also takes your own, which are kept in `saves/`. Codes can damage a save,
