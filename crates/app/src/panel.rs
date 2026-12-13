@@ -253,7 +253,8 @@ fn case(
             start + cell.y * (i / columns) as f32,
         );
         let area = Rect::from_min_size(corner, cell);
-        let center = area.center() - vec2(0.0, 7.0);
+        // Higher with larger letters, so the name stays inside its box.
+        let center = area.center() - vec2(0.0, 5.0 + 2.0 * step);
         let lit = badge(ui, area, center, zoom, n, badges, art);
         let painter = ui.painter_at(grid);
         let pen = Pen {
