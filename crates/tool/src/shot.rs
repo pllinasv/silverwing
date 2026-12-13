@@ -27,6 +27,12 @@ pub fn run(
     }
 
     let mut nds = Nds::boot(rom)?;
+    // Start from a copy of a save file; it is only read.
+    if let Some(path) = std::env::var_os("SHOT_SAVE") {
+        if !nds.load_save_memory(&std::fs::read(path)?) {
+            return Err("the save file has the wrong size".into());
+        }
+    }
     let started = Instant::now();
     // Extra pictures along the way, named after their frame number.
     let every = std::env::var("SHOT_EVERY")

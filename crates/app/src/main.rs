@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod debugger;
+mod save;
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -11,6 +12,7 @@ use std::time::{Duration, Instant};
 use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
 use ds_rom::Rom;
 use eframe::egui::{self, Color32, ColorImage, Key, TextureHandle, TextureOptions};
+use save::SaveFile;
 
 const FRAME: Duration = Duration::from_nanos(16_715_000); // 59.8 per second
 
@@ -40,6 +42,10 @@ struct App {
     source: Source,
     nds: Option<Nds>,
     error: Option<String>,
+    save: Option<SaveFile>,
+    save_error: Option<String>,
+    /// The save from before this run of the app has been copied aside.
+    backed_up: bool,
     running: bool,
     debug: bool,
     debugger: debugger::Debugger,
@@ -73,7 +79,7 @@ fn find_game() -> Option<PathBuf> {
         })
 }
 
-fn boot(source: &Source) -> Result<Nds, String> {
+fn boot(source: &Source, backup: bool) -> Result<(Nds, Option<SaveFile>), String> {
     let rom = match source {
         Source::TestProgram => ds_nds::demo::rom(),
         Source::Game(path) => {
@@ -82,7 +88,12 @@ fn boot(source: &Source) -> Result<Nds, String> {
             Rom::parse(data).map_err(|e| e.to_string())?
         }
     };
-    Nds::boot(&rom).map_err(|e| e.to_string())
+    let mut nds = Nds::boot(&rom).map_err(|e| e.to_string())?;
+    let save = match source {
+        Source::TestProgram => None,
+        Source::Game(path) => Some(SaveFile::open(SaveFile::path_for(path), &mut nds, backup)?),
+    };
+    Ok((nds, save))
 }
 
 impl App {
@@ -92,6 +103,9 @@ impl App {
             source: source.clone(),
             nds: None,
             error: None,
+            save: None,
+            save_error: None,
+            backed_up: false,
             running: false,
             debug: false,
             debugger: debugger::Debugger::default(),
@@ -105,11 +119,27 @@ impl App {
         app
     }
 
+    /// Write the save file now. `false` if that failed.
+    fn flush_save(&mut self) -> bool {
+        let (Some(save), Some(nds)) = (&mut self.save, &self.nds) else {
+            return true;
+        };
+        self.save_error = save.flush(nds).err();
+        self.save_error.is_none()
+    }
+
     fn load(&mut self, source: Source) {
+        // Never throw away a machine whose save is not on disk.
+        if !self.flush_save() {
+            return;
+        }
+        self.save = None;
         let breakpoints = self.nds.take().map(|n| n.breakpoints).unwrap_or_default();
-        match boot(&source) {
-            Ok(mut nds) => {
+        match boot(&source, !self.backed_up) {
+            Ok((mut nds, save)) => {
                 nds.breakpoints = breakpoints;
+                self.backed_up |= save.is_some();
+                self.save = save;
                 self.nds = Some(nds);
                 self.error = None;
                 self.running = true;
@@ -156,6 +186,25 @@ impl App {
         }
     }
 
+    /// Store the game's save shortly after it writes one.
+    fn keep_save(&mut self, ctx: &egui::Context) {
+        let (Some(save), Some(nds)) = (&mut self.save, &self.nds) else {
+            return;
+        };
+        match save.update(nds) {
+            Ok(wait) => {
+                self.save_error = None;
+                if let Some(wait) = wait {
+                    ctx.request_repaint_after(wait);
+                }
+            }
+            Err(error) => {
+                self.save_error = Some(error);
+                ctx.request_repaint_after(Duration::from_secs(5));
+            }
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let label = if self.running { "Pause" } else { "Run" };
@@ -187,7 +236,7 @@ impl App {
                 ui.label(format!("{:.0} fps", self.rate));
             }
         });
-        if let Some(error) = &self.error {
+        for error in [&self.error, &self.save_error].into_iter().flatten() {
             ui.colored_label(Color32::LIGHT_RED, error);
         }
     }
@@ -250,6 +299,7 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.emulate(ctx);
+        self.keep_save(ctx);
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| self.toolbar(ui));
         if self.debug {
             egui::SidePanel::right("debugger")
@@ -263,6 +313,13 @@ impl eframe::App for App {
                 });
         }
         egui::CentralPanel::default().show(ctx, |ui| self.draw_screens(ui));
+    }
+}
+
+impl Drop for App {
+    /// Closing the window: write whatever the game saved last.
+    fn drop(&mut self) {
+        self.flush_save();
     }
 }
 

@@ -7,7 +7,7 @@ const SAVE_SIZE: usize = 512 * 1024;
 pub struct Cart {
     rom: Vec<u8>,
     /// Game codes starting with `I` have an infrared chip in front of the save.
-    infrared: bool,
+    pub(crate) infrared: bool,
     pub(crate) spi_control: u16,
     pub(crate) spi_data: u8,
     pub(crate) rom_control: u32,
@@ -116,6 +116,8 @@ pub(crate) struct Flash {
     count: u32,
     address: usize,
     write_enabled: bool,
+    /// Counts writes and erases, to tell when the contents need storing.
+    pub changes: u64,
 }
 
 impl Flash {
@@ -126,6 +128,7 @@ impl Flash {
             count: 0,
             address: 0,
             write_enabled: false,
+            changes: 0,
         }
     }
 
@@ -170,6 +173,7 @@ impl Flash {
                     } else {
                         *cell & value
                     };
+                    self.changes += 1;
                     // Stays inside a 256 byte page.
                     self.address = self.address & !0xFF | (self.address + 1) & 0xFF;
                 }
@@ -181,6 +185,7 @@ impl Flash {
                     };
                     let start = self.address & !(len - 1);
                     self.data[start..start + len].fill(0xFF);
+                    self.changes += 1;
                 }
                 _ => {}
             }

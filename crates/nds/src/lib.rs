@@ -112,6 +112,26 @@ impl Nds {
         self.mem.spi.pen = pen;
     }
 
+    /// The card's save memory.
+    pub fn save_memory(&self) -> &[u8] {
+        &self.mem.cart.save.data
+    }
+
+    /// Put back a stored save. `false` if it is the wrong size.
+    pub fn load_save_memory(&mut self, data: &[u8]) -> bool {
+        let save = &mut self.mem.cart.save.data;
+        let fits = data.len() == save.len();
+        if fits {
+            save.copy_from_slice(data);
+        }
+        fits
+    }
+
+    /// Goes up every time the game writes to its save memory.
+    pub fn save_changes(&self) -> u64 {
+        self.mem.cart.save.changes
+    }
+
     pub fn screen_top(&self) -> &[u32] {
         &self.mem.screens[0]
     }

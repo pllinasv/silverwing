@@ -144,3 +144,20 @@ fn breakpoints_stop_and_resume() {
     assert_eq!(nds.stopped, Some((ARM7, 0x0238_0000)));
     assert_eq!(nds.cpu[ARM7].r[0], before + 1);
 }
+
+#[test]
+fn writes_to_the_save_behind_the_infrared_chip() {
+    let mut nds = crate::Nds::boot(&crate::demo::rom()).unwrap();
+    nds.mem.cart.infrared = true;
+    // Send bytes with the chip held selected until the last one.
+    let mut send = |bytes: &[u8]| {
+        for (i, &byte) in bytes.iter().enumerate() {
+            nds.mem.cart.spi_control = if i + 1 < bytes.len() { 0x40 } else { 0 };
+            nds.mem.cart.exchange(byte);
+        }
+    };
+    send(&[0, 0x06]); // allow writing
+    send(&[0, 0x0A, 0x01, 0x00, 0x02, 0xAB, 0xCD]);
+    assert_eq!(nds.save_memory()[0x1_0002..0x1_0004], [0xAB, 0xCD]);
+    assert_eq!(nds.save_changes(), 2);
+}

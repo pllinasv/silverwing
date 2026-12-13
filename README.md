@@ -11,9 +11,8 @@ copy you own.
 
 Early work in progress.
 
-- Works: the intro, the title screen and the opening instructions.
-- Not yet: saving to disk (progress is lost on closing), sound, and some 3D
-  effects such as fog and edge marking.
+- Works: the intro, the title screen, starting a game, saving and continuing.
+- Not yet: sound, and some 3D effects such as fog and edge marking.
 - No Nintendo BIOS or firmware files are needed.
 
 ## Run
@@ -33,6 +32,9 @@ cargo run --release -p silverwing
 | Start, Select | Enter, Backspace |
 | D-pad | Arrow keys |
 | Touch screen | Mouse on the bottom screen |
+
+Your save is kept in `saves/`, next to the game, as a raw 512 KB `.sav` file.
+The one from before you started the app is kept beside it as `.sav.bak`.
 
 Tick **Debug mode** for registers, disassembly, breakpoints and a memory viewer.
 
