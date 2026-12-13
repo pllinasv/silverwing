@@ -1,6 +1,7 @@
 mod boot;
 mod disasm;
 mod gba;
+mod icon;
 mod shot;
 
 use std::error::Error;
@@ -14,6 +15,7 @@ const USAGE: &str = "usage:
   ds-tool info     <rom>              header and layout
   ds-tool ls       <rom>              list files with their sizes
   ds-tool overlays <rom>              list code overlays
+  ds-tool icon     <rom> <out-folder> write the game's icon in a Mac's sizes
   ds-tool narc     <rom> <path>       list the members of an archive
   ds-tool extract  <rom> <out-folder> write code, overlays and files
   ds-tool disasm   <rom> <arm9|arm7|overlay:N> [hex-address] [count] [thumb]
@@ -41,6 +43,7 @@ fn run(args: &[String]) -> Run {
         ["info", rom] => info(&load(rom)?),
         ["ls", rom] => list(&load(rom)?),
         ["overlays", rom] => overlays(&load(rom)?),
+        ["icon", rom, out] => icon::run(&load(rom)?, Path::new(out)),
         ["narc", rom, path] => archive(&load(rom)?, path),
         ["extract", rom, out] => extract(&load(rom)?, Path::new(out)),
         ["disasm", rom, region, ref rest @ ..] => disassemble(&load(rom)?, region, rest),

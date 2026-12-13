@@ -72,16 +72,17 @@ pub fn run(
 fn save(nds: &Nds, path: &Path) -> std::io::Result<()> {
     let mut pixels = nds.screen_top().to_vec();
     pixels.extend_from_slice(nds.screen_bottom());
-    std::fs::write(path, png(&pixels, SCREEN_WIDTH, SCREEN_HEIGHT * 2))
+    std::fs::write(path, png(&pixels, SCREEN_WIDTH, SCREEN_HEIGHT * 2, 3))
 }
 
-/// An uncompressed PNG, enough for a screenshot.
-fn png(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
-    let mut raw = Vec::with_capacity((width * 3 + 1) * height);
+/// An uncompressed PNG, enough for a screenshot or an icon. `channels` is 3, or
+/// 4 to keep the see-through parts.
+pub fn png(pixels: &[u32], width: usize, height: usize, channels: usize) -> Vec<u8> {
+    let mut raw = Vec::with_capacity((width * channels + 1) * height);
     for row in pixels.chunks(width).take(height) {
         raw.push(0); // no filter
         for pixel in row {
-            raw.extend_from_slice(&pixel.to_le_bytes()[..3]);
+            raw.extend_from_slice(&pixel.to_le_bytes()[..channels]);
         }
     }
     // A zlib stream of stored blocks, followed by its Adler-32 checksum.
@@ -113,7 +114,8 @@ fn png(pixels: &[u32], width: usize, height: usize) -> Vec<u8> {
     let mut header = Vec::new();
     header.extend_from_slice(&(width as u32).to_be_bytes());
     header.extend_from_slice(&(height as u32).to_be_bytes());
-    header.extend_from_slice(&[8, 2, 0, 0, 0]); // 8 bit RGB
+    let kind = if channels == 4 { 6 } else { 2 };
+    header.extend_from_slice(&[8, kind, 0, 0, 0]); // 8 bit RGB or RGBA
     chunk(b"IHDR", &header);
     chunk(b"IDAT", &zlib);
     chunk(b"IEND", &[]);

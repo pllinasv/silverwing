@@ -1,4 +1,6 @@
 /target/
+# Built on a Mac, with the icon from the ROM
+/Silverwing.app/
 # Nintendo data and personal saves never go into the repository
 *.nds
 *.sav

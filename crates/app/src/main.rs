@@ -75,10 +75,17 @@ fn find_game() -> Option<PathBuf> {
     if let Some(path) = std::env::args_os().nth(1) {
         return Some(path.into());
     }
-    // Also look next to the workspace when started from a shortcut.
-    let beside_program = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.ancestors().nth(3).map(PathBuf::from));
+    // Also look next to the workspace when started from a shortcut. The Mac app
+    // is one level deeper: beside Silverwing.app.
+    let program = std::env::current_exe().ok();
+    let levels: &[usize] = if cfg!(target_os = "macos") {
+        &[3, 4]
+    } else {
+        &[3]
+    };
+    let beside_program = levels
+        .iter()
+        .filter_map(|&n| program.as_ref()?.ancestors().nth(n).map(PathBuf::from));
     std::env::current_dir()
         .ok()
         .into_iter()
