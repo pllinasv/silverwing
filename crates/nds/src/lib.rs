@@ -62,6 +62,10 @@ pub struct Nds {
     pub breakpoints: Vec<(usize, u32)>,
     /// Action Replay codes that are switched on; run once a frame.
     pub cheats: Vec<cheats::Code>,
+    /// Codes whose every write is taken back when they are switched off, not
+    /// only the changes to the game's program.
+    pub temporary: Vec<cheats::Code>,
+    undo: std::collections::HashMap<cheats::Code, cheats::Undo>,
     /// Where the last [`Nds::run_frame`] stopped on a breakpoint.
     pub stopped: Option<(usize, u32)>,
 }
@@ -74,6 +78,8 @@ impl Nds {
             mem: Shared::new(rom.data().to_vec()),
             breakpoints: Vec::new(),
             cheats: Vec::new(),
+            temporary: Vec::new(),
+            undo: Default::default(),
             stopped: None,
         };
         nds.mem
@@ -155,6 +161,26 @@ impl Nds {
         });
     }
 
+    /// Change which codes are on. Those switched off are taken back.
+    pub fn set_cheats(&mut self, codes: Vec<cheats::Code>) {
+        for old in self.cheats.iter().rev() {
+            if !codes.contains(old) {
+                if let Some(undo) = self.undo.remove(old) {
+                    undo.restore(&mut self.mem);
+                }
+            }
+        }
+        self.cheats = codes;
+    }
+
+    fn run_cheats(&mut self) {
+        for code in &self.cheats {
+            let everything = self.temporary.contains(code);
+            let undo = self.undo.entry(code.clone()).or_default();
+            cheats::run(&mut self.mem, code, undo, everything);
+        }
+    }
+
     /// Run until the next frame is drawn, or a breakpoint is reached.
     pub fn run_frame(&mut self) {
         let mut resume = self.stopped.take();
@@ -162,9 +188,7 @@ impl Nds {
             let line = self.mem.line;
             // The codes act at the start of vertical blank.
             if line == 192 {
-                for code in &self.cheats {
-                    cheats::run(&mut self.mem, code);
-                }
+                self.run_cheats();
             }
             self.mem.begin_line(line);
             if !self.run_cycles(HDRAW_CYCLES, &mut resume) {

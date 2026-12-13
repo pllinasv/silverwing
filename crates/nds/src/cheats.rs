@@ -1,6 +1,8 @@
 //! Action Replay codes, run once a frame as the cartridge device does.
 //! Code types follow GBATEK "DS Cart Cheats Action Replay".
 
+use std::collections::BTreeMap;
+
 use crate::{Shared, ARM7};
 
 /// A code as pairs of words.
@@ -39,7 +41,46 @@ pub fn parse(text: &str) -> Result<Code, String> {
     Ok(code)
 }
 
-pub(crate) fn run(mem: &mut Shared, code: &[(u32, u32)]) {
+/// Where writes are worth taking back: main memory, past the start of it, where
+/// codes put routines of their own that may still be running.
+const RESTORABLE: std::ops::Range<u32> = 0x0200_4000..0x0240_0000;
+
+/// What a code changed, so that switching it off can put it back.
+#[derive(Default)]
+pub(crate) struct Undo {
+    /// For each byte: what the game had there, and what the code put.
+    bytes: BTreeMap<u32, (u8, u8)>,
+}
+
+impl Undo {
+    fn write(&mut self, mem: &mut Shared, at: u32, bytes: &[u8], keep: bool) {
+        for (n, &byte) in bytes.iter().enumerate() {
+            let at = at.wrapping_add(n as u32);
+            if keep && RESTORABLE.contains(&at) {
+                let now = mem.read8(ARM7, at);
+                let entry = self.bytes.entry(at).or_insert((now, byte));
+                // The game has loaded something else there since.
+                if now != entry.1 {
+                    entry.0 = now;
+                }
+                entry.1 = byte;
+            }
+            mem.write8(ARM7, at, byte);
+        }
+    }
+
+    /// Put back what is still as the code left it.
+    pub(crate) fn restore(self, mem: &mut Shared) {
+        for (at, (before, written)) in self.bytes {
+            if mem.read8(ARM7, at) == written {
+                mem.write8(ARM7, at, before);
+            }
+        }
+    }
+}
+
+/// `everything` also remembers what is written through a pointer.
+pub(crate) fn run(mem: &mut Shared, code: &[(u32, u32)], undo: &mut Undo, everything: bool) {
     let (mut offset, mut data) = (0u32, 0u32);
     // How many conditions deep we are inside a failed one; 0 means running.
     let mut skipping = 0u32;
@@ -112,31 +153,46 @@ pub(crate) fn run(mem: &mut Shared, code: &[(u32, u32)]) {
                         .flat_map(|&(a, b)| [a.to_le_bytes(), b.to_le_bytes()])
                         .flatten();
                     let to = address.wrapping_add(offset);
+                    let keep = everything || offset == 0;
                     for (n, byte) in bytes.take(y as usize).enumerate() {
-                        mem.write8(ARM7, to.wrapping_add(n as u32), byte);
+                        undo.write(mem, to.wrapping_add(n as u32), &[byte], keep);
                     }
                 }
                 i += lines;
             }
             _ if skipping > 0 => {}
-            0x00..=0x0F => mem.write32(ARM7, address.wrapping_add(offset), y),
-            0x10..=0x1F => mem.write16(ARM7, address.wrapping_add(offset), y as u16),
-            0x20..=0x2F => mem.write8(ARM7, address.wrapping_add(offset), y as u8),
+            0x00..=0x0F => {
+                let keep = everything || offset == 0;
+                undo.write(mem, address.wrapping_add(offset), &y.to_le_bytes(), keep);
+            }
+            0x10..=0x1F => {
+                let keep = everything || offset == 0;
+                let bytes = (y as u16).to_le_bytes();
+                undo.write(mem, address.wrapping_add(offset), &bytes, keep);
+            }
+            0x20..=0x2F => {
+                let keep = everything || offset == 0;
+                undo.write(mem, address.wrapping_add(offset), &[y as u8], keep);
+            }
             0xB0..=0xBF => offset = mem.read32(ARM7, address.wrapping_add(offset)),
             0xC6 => mem.write32(ARM7, y, offset),
             0xD3 => offset = y,
             0xD4 => data = data.wrapping_add(y),
             0xD5 => data = y,
             0xD6 => {
-                mem.write32(ARM7, y.wrapping_add(offset), data);
+                let keep = everything || offset == 0;
+                undo.write(mem, y.wrapping_add(offset), &data.to_le_bytes(), keep);
                 offset = offset.wrapping_add(4);
             }
             0xD7 => {
-                mem.write16(ARM7, y.wrapping_add(offset), data as u16);
+                let keep = everything || offset == 0;
+                let bytes = (data as u16).to_le_bytes();
+                undo.write(mem, y.wrapping_add(offset), &bytes, keep);
                 offset = offset.wrapping_add(2);
             }
             0xD8 => {
-                mem.write8(ARM7, y.wrapping_add(offset), data as u8);
+                let keep = everything || offset == 0;
+                undo.write(mem, y.wrapping_add(offset), &[data as u8], keep);
                 offset = offset.wrapping_add(1);
             }
             0xD9 => data = mem.read32(ARM7, y.wrapping_add(offset)),
@@ -165,7 +221,37 @@ mod tests {
     }
 
     fn run_text(nds: &mut Nds, text: &str) {
-        run(&mut nds.mem, &parse(text).unwrap());
+        run(
+            &mut nds.mem,
+            &parse(text).unwrap(),
+            &mut Undo::default(),
+            false,
+        );
+    }
+
+    #[test]
+    fn switching_a_code_off_puts_the_game_back() {
+        let mut nds = machine();
+        nds.mem.write32(ARM7, 0x0211_186C, 0x0220_0000);
+        nds.mem.write32(ARM7, 0x0206_0000, 0x1111_1111);
+        nds.mem.write32(ARM7, 0x0220_0010, 5);
+        // A patch, and a value written through the pointer.
+        let code = parse("02060000 22222222  B211186C 00000000  00000010 00000063").unwrap();
+        nds.set_cheats(vec![code.clone()]);
+        nds.run_cheats();
+        assert_eq!(nds.mem.read32(ARM7, 0x0206_0000), 0x2222_2222);
+        nds.set_cheats(Vec::new());
+        assert_eq!(nds.mem.read32(ARM7, 0x0206_0000), 0x1111_1111);
+        // What was given to the player stays.
+        assert_eq!(nds.mem.read32(ARM7, 0x0220_0010), 99);
+
+        // Unless the code is one to take back entirely.
+        nds.mem.write32(ARM7, 0x0220_0010, 5);
+        nds.temporary = vec![code.clone()];
+        nds.set_cheats(vec![code]);
+        nds.run_cheats();
+        nds.set_cheats(Vec::new());
+        assert_eq!(nds.mem.read32(ARM7, 0x0220_0010), 5);
     }
 
     #[test]
