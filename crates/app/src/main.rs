@@ -1,4 +1,4 @@
-//! The SoulSilver app: the two DS screens, with a debugger beside them.
+//! The Silverwing app: the two DS screens, with a debugger beside them.
 
 // No console window behind the app in release builds.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -272,7 +272,7 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     eframe::run_native(
-        "SoulSilver",
+        "Silverwing",
         options,
         Box::new(|_| Ok(Box::new(App::new()))),
     )

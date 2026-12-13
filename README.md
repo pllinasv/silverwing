@@ -1,0 +1,50 @@
+# Silverwing
+
+A Nintendo DS emulator and reverse engineering toolkit written from scratch in
+Rust, built for one game: Pokémon SoulSilver (US English, game code `IPGE`).
+
+This project is not affiliated with or endorsed by Nintendo, Game Freak or
+The Pokémon Company. **No game data is included.** You need a ROM dumped from a
+copy you own.
+
+## Status
+
+Early work in progress.
+
+- Works: the intro, the title screen and the opening instructions.
+- Not yet: saving to disk (progress is lost on closing), sound, and some 3D
+  effects such as fog and edge marking.
+- No Nintendo BIOS or firmware files are needed.
+
+## Run
+
+On Windows, with [Rust](https://rust-lang.org) installed, put your `.nds` file in
+the project folder, then:
+
+```powershell
+cargo run --release -p silverwing
+```
+
+| DS | Keyboard |
+|---|---|
+| A, B | X, Z |
+| X, Y | S, A |
+| L, R | Q, W |
+| Start, Select | Enter, Backspace |
+| D-pad | Arrow keys |
+| Touch screen | Mouse on the bottom screen |
+
+Tick **Debug mode** for registers, disassembly, breakpoints and a memory viewer.
+
+## Layout
+
+| Crate | Contents |
+|---|---|
+| `crates/rom` | ROM header, file system, overlays, decompression, archives |
+| `crates/arm` | ARM7 and ARM9 interpreter and disassembler |
+| `crates/nds` | The DS hardware, 2D and 3D graphics |
+| `crates/tool` | Command line reverse engineering tool (`ds-tool`) |
+| `crates/app` | The Silverwing app |
+
+Hardware behaviour follows the public
+[GBATEK](https://problemkaputt.de/gbatek.htm) documentation.
