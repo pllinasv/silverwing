@@ -1,6 +1,10 @@
 /// CRC-16 as used by the DS header and BIOS (reflected polynomial 0xA001).
 pub fn crc16(data: &[u8]) -> u16 {
-    let mut crc = 0xFFFFu16;
+    crc16_from(0xFFFF, data)
+}
+
+/// The same checksum with another starting value.
+pub fn crc16_from(mut crc: u16, data: &[u8]) -> u16 {
     for &byte in data {
         crc ^= u16::from(byte);
         for _ in 0..8 {

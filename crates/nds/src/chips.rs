@@ -3,7 +3,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use ds_rom::crc::crc16;
+use ds_rom::crc::{crc16, crc16_from};
 
 use crate::cart::Flash;
 
@@ -33,6 +33,20 @@ pub(crate) fn user_settings() -> [u8; 0x74] {
     s
 }
 
+/// The wireless chip's settings. Without them the game's wireless library
+/// refuses to start, and it does so before showing the main menu.
+fn write_wifi_settings(firmware: &mut [u8]) {
+    const LENGTH: usize = 0x138;
+    let mut put = |at: usize, bytes: &[u8]| firmware[at..at + bytes.len()].copy_from_slice(bytes);
+    put(0x2C, &(LENGTH as u16).to_le_bytes());
+    put(0x36, &[0x00, 0x09, 0xBF, 0x12, 0x34, 0x56]); // network address
+    put(0x3C, &0x3FFEu16.to_le_bytes()); // channels 1 to 13
+    put(0x3E, &[0xFF, 0xFF]);
+    put(0x40, &[2, 0x18, 0x0C, 1]); // radio type and its table sizes
+    let crc = crc16_from(0, &firmware[0x2C..0x2C + LENGTH]);
+    firmware[0x2A..0x2C].copy_from_slice(&crc.to_le_bytes());
+}
+
 pub(crate) struct Spi {
     pub control: u16,
     pub data: u8,
@@ -50,6 +64,7 @@ impl Spi {
         let mut firmware = Flash::new(FIRMWARE_SIZE);
         firmware.data[..0x200].fill(0);
         firmware.data[0x1D] = 0xFF; // an original DS
+        write_wifi_settings(&mut firmware.data);
         firmware.data[0x20..0x22].copy_from_slice(&((USER_SETTINGS / 8) as u16).to_le_bytes());
         // Two copies, as on the real chip.
         for at in [USER_SETTINGS, USER_SETTINGS + 0x100] {

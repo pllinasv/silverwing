@@ -161,3 +161,14 @@ fn writes_to_the_save_behind_the_infrared_chip() {
     assert_eq!(nds.save_memory()[0x1_0002..0x1_0004], [0xAB, 0xCD]);
     assert_eq!(nds.save_changes(), 2);
 }
+
+#[test]
+fn wireless_chip_reads_back_its_signal_registers() {
+    let mut nds = crate::Nds::boot(&crate::demo::rom()).unwrap();
+    let mem = &mut nds.mem;
+    assert_eq!(mem.read16(crate::ARM7, 0x0480_8000), 0x1440);
+    mem.write16(crate::ARM7, 0x0480_815A, 0x5C);
+    mem.write16(crate::ARM7, 0x0480_8158, 0x5013); // write register 0x13
+    mem.write16(crate::ARM7, 0x0480_8158, 0x6013); // read it back
+    assert_eq!(mem.read16(crate::ARM7, 0x0480_815C), 0x5C);
+}

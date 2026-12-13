@@ -47,6 +47,17 @@ impl Shared {
             }
             0x400..=0x6FF if c == ARM9 => self.read_3d(offset),
             0x138 if c == ARM7 => self.rtc.read().into(),
+            // Wireless, 16 bits at a time; only the halves asked for are read.
+            0x80_0000..=0x80_FFFF if c == ARM7 => {
+                let mut word = 0;
+                if mask & 0xFFFF != 0 {
+                    word |= u32::from(self.wifi.read(offset));
+                }
+                if mask >> 16 != 0 {
+                    word |= u32::from(self.wifi.read(offset + 2)) << 16;
+                }
+                word
+            }
             0x1A0 => u32::from(self.cart.spi_control) | u32::from(self.cart.spi_data) << 16,
             0x1A4 => self.cart.rom_control,
             0x1C0 if c == ARM7 => u32::from(self.spi.control) | u32::from(self.spi.data) << 16,
@@ -102,6 +113,14 @@ impl Shared {
                 self.timers[c][(offset as usize - 0x100) / 4].write(value, mask);
             }
             0x400..=0x6FF if c == ARM9 => self.write_3d(offset, value, mask),
+            0x80_0000..=0x80_FFFF if c == ARM7 => {
+                if mask & 0xFFFF != 0 {
+                    self.wifi.write(offset, value as u16);
+                }
+                if mask >> 16 != 0 {
+                    self.wifi.write(offset + 2, (value >> 16) as u16);
+                }
+            }
             0x138 if c == ARM7 && mask & 0xFF != 0 => self.rtc.write(value as u16),
             0x1A0 => {
                 let control = merge(self.cart.spi_control.into(), value, mask & 0xE043);

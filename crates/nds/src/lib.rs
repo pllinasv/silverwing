@@ -13,6 +13,7 @@ mod io;
 mod mem;
 mod ppu;
 mod vram;
+mod wifi;
 
 #[cfg(test)]
 mod tests;

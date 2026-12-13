@@ -7,6 +7,7 @@ use crate::chips::{Rtc, Spi};
 use crate::gpu3d::Gpu3d;
 use crate::hw::{Dma, Ipc, Irq, Math, Timer};
 use crate::vram::{Region, Vram};
+use crate::wifi::Wifi;
 use crate::{bios, ARM7, ARM9, SCREEN_HEIGHT, SCREEN_WIDTH};
 
 /// System control coprocessor of the ARM9: only the parts that change behaviour.
@@ -51,6 +52,7 @@ pub struct Shared {
     pub(crate) ipc: Ipc,
     pub(crate) math: Math,
     pub(crate) gpu3d: Gpu3d,
+    pub(crate) wifi: Wifi,
     pub(crate) cart: Cart,
     pub(crate) spi: Spi,
     pub(crate) rtc: Rtc,
@@ -93,6 +95,7 @@ impl Shared {
             ipc: Ipc::default(),
             math: Math::default(),
             gpu3d: Gpu3d::default(),
+            wifi: Wifi::new(),
             cart: Cart::new(rom),
             spi: Spi::new(),
             rtc: Rtc::default(),
