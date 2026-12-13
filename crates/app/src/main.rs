@@ -10,6 +10,7 @@ mod dex;
 mod panel;
 mod party;
 mod save;
+mod shell;
 mod team;
 mod trainer;
 mod view;
@@ -377,17 +378,13 @@ impl App {
             }
         }
 
-        // The largest whole or fractional scale that fits both screens.
+        // The largest scale at which both framed screens fit.
         let whole = ui.available_rect_before_wrap();
         let space = whole.size();
-        let gap = 8.0;
-        let scale = (space.x / SCREEN_WIDTH as f32)
-            .min((space.y - gap) / (SCREEN_HEIGHT * 2) as f32)
-            .max(0.5);
-        let size = egui::vec2(SCREEN_WIDTH as f32, SCREEN_HEIGHT as f32) * scale;
+        let (scale, case) = shell::fit(space);
 
         // The cards take the room the screens leave on both sides.
-        let free = (space.x - size.x) / 2.0;
+        let free = (space.x - case.x) / 2.0;
         let side = free.min(360.0);
         let art = self.art.as_ref().and_then(Option::as_ref);
         if let (Some(art), true) = (art, side >= panel::MIN_WIDTH) {
@@ -425,20 +422,18 @@ impl App {
             }
         }
         let mut pen = None;
-        ui.vertical_centered(|ui| {
-            ui.spacing_mut().item_spacing.y = gap;
-            for (i, texture) in self.screens.iter().flatten().enumerate() {
-                let image = egui::Image::new((texture.id(), size)).sense(egui::Sense::drag());
-                let response = ui.add(image);
-                // The bottom screen is touched with the mouse button held.
-                if i == 1 && response.is_pointer_button_down_on() {
-                    if let Some(at) = response.interact_pointer_pos() {
-                        let at = (at - response.rect.min) / scale;
-                        pen = Some((at.x.clamp(0.0, 255.0) as u8, at.y.clamp(0.0, 191.0) as u8));
-                    }
+        let places = shell::draw(ui.painter(), shell::centered(whole, case), scale);
+        for (i, (texture, place)) in self.screens.iter().flatten().zip(places).enumerate() {
+            let image = egui::Image::new((texture.id(), place.size())).sense(egui::Sense::drag());
+            let response = ui.put(place, image);
+            // The bottom screen is touched with the mouse button held.
+            if i == 1 && response.is_pointer_button_down_on() {
+                if let Some(at) = response.interact_pointer_pos() {
+                    let at = (at - response.rect.min) / scale;
+                    pen = Some((at.x.clamp(0.0, 255.0) as u8, at.y.clamp(0.0, 191.0) as u8));
                 }
             }
-        });
+        }
         if let Some(nds) = &mut self.nds {
             nds.set_pen(pen);
         }
