@@ -107,7 +107,8 @@ mod tests {
         let _ = fs::remove_dir_all(&folder);
         let path = SaveFile::path_for(&folder.join("game.nds"));
         assert_eq!(path, folder.join("saves").join("game.sav"));
-        let boot = || Nds::boot(&ds_nds::demo::rom()).unwrap();
+        // The smallest ROM that boots: nothing but a header.
+        let boot = || Nds::boot(&ds_rom::Rom::parse(vec![0; 0x200]).unwrap()).unwrap();
 
         // No file yet, and nothing to write.
         let mut nds = boot();

@@ -19,7 +19,7 @@ const USAGE: &str = "usage:
   ds-tool disasm   <rom> <arm9|arm7|overlay:N> [hex-address] [count] [thumb]
   ds-tool boot-check <rom>            run the game's startup code on our ARM9
   ds-tool gba-test <file> <register>  run a GBA CPU test on our ARM7
-  ds-tool shot     <rom|demo> <frames> <out.png> [buttons]
+  ds-tool shot     <rom> <frames> <out.png> [buttons]
                                       run the machine and save both screens";
 
 type Run = Result<(), Box<dyn Error>>;
@@ -57,11 +57,7 @@ fn run(args: &[String]) -> Run {
             let frames = frames
                 .parse()
                 .map_err(|_| "the frame count must be a number")?;
-            let rom = if rom == "demo" {
-                ds_nds::demo::rom()
-            } else {
-                load(rom)?
-            };
+            let rom = load(rom)?;
             shot::run(&rom, frames, Path::new(out), buttons)
         }
         _ => Err(USAGE.into()),

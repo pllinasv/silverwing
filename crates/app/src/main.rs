@@ -6,7 +6,7 @@
 mod debugger;
 mod save;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use ds_nds::{key, Nds, SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -32,15 +32,9 @@ const KEYS: [(Key, u16); 12] = [
     (Key::ArrowRight, key::RIGHT),
 ];
 
-/// What is loaded into the machine.
-#[derive(Clone, PartialEq)]
-enum Source {
-    Game(PathBuf),
-    TestProgram,
-}
-
 struct App {
-    source: Source,
+    /// The ROM being played.
+    game: Option<PathBuf>,
     nds: Option<Nds>,
     error: Option<String>,
     save: Option<SaveFile>,
@@ -80,28 +74,18 @@ fn find_game() -> Option<PathBuf> {
         })
 }
 
-fn boot(source: &Source, backup: bool) -> Result<(Nds, Option<SaveFile>), String> {
-    let rom = match source {
-        Source::TestProgram => ds_nds::demo::rom(),
-        Source::Game(path) => {
-            let data =
-                std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-            Rom::parse(data).map_err(|e| e.to_string())?
-        }
-    };
+fn boot(game: &Path, backup: bool) -> Result<(Nds, SaveFile), String> {
+    let data = std::fs::read(game).map_err(|e| format!("cannot read {}: {e}", game.display()))?;
+    let rom = Rom::parse(data).map_err(|e| e.to_string())?;
     let mut nds = Nds::boot(&rom).map_err(|e| e.to_string())?;
-    let save = match source {
-        Source::TestProgram => None,
-        Source::Game(path) => Some(SaveFile::open(SaveFile::path_for(path), &mut nds, backup)?),
-    };
+    let save = SaveFile::open(SaveFile::path_for(game), &mut nds, backup)?;
     Ok((nds, save))
 }
 
 impl App {
     fn new() -> App {
-        let source = find_game().map_or(Source::TestProgram, Source::Game);
         let mut app = App {
-            source: source.clone(),
+            game: None,
             nds: None,
             error: None,
             save: None,
@@ -116,7 +100,7 @@ impl App {
             counted_from: Instant::now(),
             rate: 0.0,
         };
-        app.load(source);
+        app.load();
         app
     }
 
@@ -129,18 +113,28 @@ impl App {
         self.save_error.is_none()
     }
 
-    fn load(&mut self, source: Source) {
+    /// Start the game from the beginning, looking for the ROM if need be.
+    fn load(&mut self) {
         // Never throw away a machine whose save is not on disk.
         if !self.flush_save() {
             return;
         }
         self.save = None;
         let breakpoints = self.nds.take().map(|n| n.breakpoints).unwrap_or_default();
-        match boot(&source, !self.backed_up) {
+        self.game = self.game.take().or_else(find_game);
+        let booted = match &self.game {
+            Some(game) => boot(game, !self.backed_up),
+            None => Err(
+                "No .nds file found. Put your ROM in the Silverwing folder, \
+                         then press Restart."
+                    .into(),
+            ),
+        };
+        match booted {
             Ok((mut nds, save)) => {
                 nds.breakpoints = breakpoints;
-                self.backed_up |= save.is_some();
-                self.save = save;
+                self.backed_up = true;
+                self.save = Some(save);
                 self.nds = Some(nds);
                 self.error = None;
                 self.running = true;
@@ -151,7 +145,6 @@ impl App {
                 self.running = false;
             }
         }
-        self.source = source;
     }
 
     fn emulate(&mut self, ctx: &egui::Context) {
@@ -214,22 +207,7 @@ impl App {
                 self.next_frame = Instant::now();
             }
             if ui.button("Restart").clicked() {
-                self.load(self.source.clone());
-            }
-            if ui
-                .selectable_label(self.source != Source::TestProgram, "Game")
-                .clicked()
-            {
-                match find_game() {
-                    Some(path) => self.load(Source::Game(path)),
-                    None => self.error = Some("no .nds file found".into()),
-                }
-            }
-            if ui
-                .selectable_label(self.source == Source::TestProgram, "Test program")
-                .clicked()
-            {
-                self.load(Source::TestProgram);
+                self.load();
             }
             ui.separator();
             ui.checkbox(&mut self.debug, "Debug mode");

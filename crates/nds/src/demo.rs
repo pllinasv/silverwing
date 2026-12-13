@@ -1,4 +1,4 @@
-//! Our own tiny DS program, used to check the machine: patterns on both
+//! Our own tiny DS program, used by the tests to check the machine: patterns on both
 //! screens and a square sprite moved with the direction buttons.
 
 use ds_rom::Rom;

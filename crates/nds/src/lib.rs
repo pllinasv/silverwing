@@ -6,7 +6,8 @@
 mod bios;
 mod cart;
 mod chips;
-pub mod demo;
+#[cfg(test)]
+mod demo;
 mod gpu3d;
 mod hw;
 mod io;

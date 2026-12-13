@@ -10,7 +10,7 @@ fn pixel(screen: &[u32], x: usize, y: usize) -> u32 {
 }
 
 #[test]
-fn test_program_draws_and_moves_its_sprite() {
+fn draws_both_screens_and_moves_a_sprite() {
     const WHITE: u32 = 0xFFFF_FFFF;
     let mut nds = machine();
     for _ in 0..5 {
