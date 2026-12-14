@@ -6,6 +6,7 @@
   <img src="https://img.shields.io/badge/Rust-2021-b7410e?logo=rust&logoColor=white" alt="Rust">
   <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-2e426c" alt="Windows">
   <img src="https://img.shields.io/badge/ROM-not%20included-8a93a8" alt="ROM not included">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2e426c" alt="MIT license"></a>
 </p>
 
 A Nintendo DS emulator and reverse engineering toolkit written from scratch in
@@ -156,3 +157,15 @@ licensed CC BY-SA 4.0.
 
 Hardware behaviour follows the public
 [GBATEK](https://problemkaputt.de/gbatek.htm) documentation.
+
+## Contributing
+
+Bug reports and pull requests are welcome: see
+[CONTRIBUTING.md](CONTRIBUTING.md). No game data, please.
+
+## License
+
+The code is under the [MIT license](LICENSE). The ready made cheat codes are
+under [CC BY-SA 4.0](crates/app/codes/README.md). Neither covers the game: its
+name, graphics and data belong to their owners, also where they appear in the
+screenshots.
