@@ -84,7 +84,7 @@ Early work in progress.
 - Works: the intro, the title screen, starting a game, walking, battles, saving
   and continuing.
 - Sound plays through your speakers (Mute and a volume slider are in the toolbar). The two sound capture units are not made yet.
-- Not yet: some 3D effects such as fog and edge marking.
+- 3D fog and edge marking are made; anti-aliasing and shadow polygons are not.
 - Wireless is only a stand-in: the game can start it, but nothing connects.
 - No Nintendo BIOS or firmware files are needed.
 

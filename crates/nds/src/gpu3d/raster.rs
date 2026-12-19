@@ -1,5 +1,5 @@
-//! The software rasterizer. Not yet emulated: fog, edge marking,
-//! anti-aliasing, shadow polygons and the bitmap background.
+//! The software rasterizer. Not yet emulated: anti-aliasing, shadow polygons
+//! and the bitmap background.
 
 use crate::vram::{Region, Vram};
 use crate::{SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -21,6 +21,12 @@ pub(crate) struct Settings<'a> {
     pub clear_depth: u32,
     pub alpha_ref: u8,
     pub toon: &'a [u8],
+    /// Eight colors, one for each group of eight polygon numbers.
+    pub edge_colors: &'a [u8],
+    pub fog_color: u32,
+    pub fog_offset: u32,
+    /// 32 densities of 7 bits.
+    pub fog_table: &'a [u8],
 }
 
 struct Target {
@@ -33,6 +39,10 @@ struct Target {
     /// Color and depth of the pixel just right of a solid polygon's lines,
     /// used only where nothing else is drawn.
     edges: Vec<Option<(u16, f64)>>,
+    /// Polygon number of what is drawn in each pixel.
+    ids: Vec<u8>,
+    /// Whether fog reaches the pixel.
+    fog: Vec<bool>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -189,6 +199,8 @@ pub(crate) fn render(list: &List, vram: &Vram, settings: &Settings, out: &mut Ve
         translucent_id: vec![0xFF; size],
         covered: vec![false; size],
         edges: vec![None; size],
+        ids: vec![((settings.clear_color >> 24) & 63) as u8; size],
+        fog: vec![settings.clear_color & 1 << 15 != 0; size],
     };
 
     // Solid polygons first, then see-through ones.
@@ -214,7 +226,96 @@ pub(crate) fn render(list: &List, vram: &Vram, settings: &Settings, out: &mut Ve
             close_gaps(&mut target);
         }
     }
+    if settings.control & 0x20 != 0 {
+        mark_edges(&mut target, settings);
+    }
+    if settings.control & 0x80 != 0 {
+        add_fog(&mut target, settings);
+    }
     *out = target.pixels;
+}
+
+/// Draw the edge color over pixels at the border between two polygons, on the
+/// side nearer to the viewer.
+fn mark_edges(target: &mut Target, s: &Settings) {
+    let (w, h) = (SCREEN_WIDTH, SCREEN_HEIGHT);
+    let mut marked = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let at = y * w + x;
+            // Only solid pixels get an outline.
+            if target.pixels[at].alpha != 31 {
+                continue;
+            }
+            let mut near = [None; 4];
+            if x > 0 {
+                near[0] = Some(at - 1);
+            }
+            if x + 1 < w {
+                near[1] = Some(at + 1);
+            }
+            if y > 0 {
+                near[2] = Some(at - w);
+            }
+            if y + 1 < h {
+                near[3] = Some(at + w);
+            }
+            let edge = near
+                .iter()
+                .flatten()
+                .any(|&n| target.ids[n] != target.ids[at] && target.depth[at] < target.depth[n]);
+            if edge {
+                let i = usize::from(target.ids[at] >> 3) * 2;
+                marked.push((
+                    at,
+                    u16::from_le_bytes([s.edge_colors[i], s.edge_colors[i + 1]]),
+                ));
+            }
+        }
+    }
+    for (at, color) in marked {
+        target.pixels[at].color = color & 0x7FFF;
+    }
+}
+
+/// Blend pixels toward the fog color, more the farther away they are.
+fn add_fog(target: &mut Target, s: &Settings) {
+    let shift = (s.control >> 8) & 15;
+    let step = (0x400u32 >> shift).max(1) as i64;
+    let alpha_only = s.control & 0x40 != 0;
+    let fog = channels((s.fog_color & 0x7FFF) as u16);
+    let fog_alpha = ((s.fog_color >> 16) & 31) as i64;
+    let table = |i: usize| i64::from(s.fog_table[i.min(31)] & 0x7F);
+    for at in 0..target.pixels.len() {
+        if !target.fog[at] {
+            continue;
+        }
+        // Depth as the hardware keeps it: 15 bits.
+        let z = (target.depth[at].min(f64::from(0x7FFF * 0x200 + 0x1FF)) as i64) >> 9;
+        let from = z - i64::from(s.fog_offset);
+        let density = if from < 0 {
+            table(0)
+        } else {
+            let region = (from / step) as usize;
+            if region >= 31 {
+                table(31)
+            } else {
+                // Straight line between this entry and the next.
+                let part = from % step;
+                (table(region) * (step - part) + table(region + 1) * part) / step
+            }
+        };
+        let density = if density >= 127 { 128 } else { density };
+        let pixel = &mut target.pixels[at];
+        if !alpha_only {
+            let own = channels(pixel.color);
+            let mixed = std::array::from_fn(|i| {
+                ((i64::from(own[i]) * (128 - density) + i64::from(fog[i]) * density) >> 7) as u16
+            });
+            pixel.color = pack(mixed);
+        }
+        pixel.alpha = ((i64::from(pixel.alpha) * (128 - density) + fog_alpha * density) >> 7) as u8;
+    }
 }
 
 /// Neighboring polygons can leave pinholes between them. With edge smoothing
@@ -379,6 +480,7 @@ fn draw(polygon: &Polygon, w_buffer: bool, vram: &Vram, s: &Settings, target: &m
                     color: pack(color),
                     alpha: out_alpha.max(under.alpha),
                 };
+                target.fog[at] = polygon.attributes & 1 << 15 != 0;
                 // See-through pixels only move the depth if asked to.
                 if polygon.attributes & (1 << 11) != 0 {
                     target.depth[at] = depth;
@@ -390,7 +492,99 @@ fn draw(polygon: &Polygon, w_buffer: bool, vram: &Vram, s: &Settings, target: &m
                 };
                 target.depth[at] = depth;
                 target.covered[at] = true;
+                target.ids[at] = id;
+                target.fog[at] = polygon.attributes & 1 << 15 != 0;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings<'a>(control: u32, edge: &'a [u8], table: &'a [u8]) -> Settings<'a> {
+        Settings {
+            control,
+            clear_color: 0,
+            clear_depth: 0x7FFF,
+            alpha_ref: 0,
+            toon: &[],
+            edge_colors: edge,
+            fog_color: 0x7FFF,
+            fog_offset: 0,
+            fog_table: table,
+        }
+    }
+
+    fn target(size: usize) -> Target {
+        Target {
+            pixels: vec![
+                Pixel {
+                    color: 0,
+                    alpha: 31
+                };
+                size
+            ],
+            depth: vec![0.0; size],
+            translucent_id: vec![0xFF; size],
+            covered: vec![true; size],
+            edges: vec![None; size],
+            ids: vec![0; size],
+            fog: vec![true; size],
+        }
+    }
+
+    #[test]
+    fn full_fog_turns_everything_to_the_fog_color() {
+        let mut t = target(SCREEN_WIDTH * SCREEN_HEIGHT);
+        let table = [127u8; 32];
+        add_fog(&mut t, &settings(0x80, &[0; 16], &table));
+        assert!(t.pixels.iter().all(|p| p.color == 0x7FFF));
+    }
+
+    #[test]
+    fn no_fog_where_the_table_is_zero_or_the_polygon_opts_out() {
+        let mut t = target(SCREEN_WIDTH * SCREEN_HEIGHT);
+        t.fog[1] = false;
+        let table = [127u8; 32];
+        add_fog(&mut t, &settings(0x80, &[0; 16], &table));
+        assert_eq!(t.pixels[1].color, 0);
+        let mut t = target(SCREEN_WIDTH * SCREEN_HEIGHT);
+        add_fog(&mut t, &settings(0x80, &[0; 16], &[0; 32]));
+        assert_eq!(t.pixels[0].color, 0);
+    }
+
+    #[test]
+    fn fog_gets_thicker_with_depth() {
+        let mut t = target(SCREEN_WIDTH * SCREEN_HEIGHT);
+        let table: Vec<u8> = (0..32).map(|i| (i * 4) as u8).collect();
+        // Shift 0 gives regions 0x400 wide; put pixels in region 2 and 20.
+        t.depth[0] = f64::from(2 * 0x400 * 0x200);
+        t.depth[1] = f64::from(20 * 0x400 * 0x200);
+        add_fog(&mut t, &settings(0x80, &[0; 16], &table));
+        assert!(t.pixels[1].color > t.pixels[0].color);
+        assert!(t.pixels[0].color > 0);
+    }
+
+    #[test]
+    fn the_nearer_side_of_a_border_gets_the_edge_color() {
+        let mut t = target(SCREEN_WIDTH * SCREEN_HEIGHT);
+        // Left half is polygon 8 and near; right half is polygon 0, far.
+        for y in 0..SCREEN_HEIGHT {
+            for x in 0..SCREEN_WIDTH {
+                let at = y * SCREEN_WIDTH + x;
+                let near = x < 100;
+                t.ids[at] = if near { 8 } else { 0 };
+                t.depth[at] = if near { 10.0 } else { 20.0 };
+            }
+        }
+        // Edge color for ids 8..16 is group 1.
+        let mut edge = [0u8; 16];
+        edge[2..4].copy_from_slice(&0x001Fu16.to_le_bytes());
+        mark_edges(&mut t, &settings(0x20, &edge, &[0; 32]));
+        assert_eq!(t.pixels[50 * SCREEN_WIDTH + 99].color, 0x001F);
+        assert_eq!(t.pixels[50 * SCREEN_WIDTH + 100].color, 0, "far side");
+        assert_eq!(t.pixels[50 * SCREEN_WIDTH + 50].color, 0, "inside");
     }
 }

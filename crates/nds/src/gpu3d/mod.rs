@@ -89,6 +89,10 @@ impl Shared {
             clear_depth: self.reg32(0x354) & 0x7FFF,
             alpha_ref: self.regs[0x340] & 31,
             toon: &self.regs[0x380..0x3C0],
+            edge_colors: &self.regs[0x330..0x340],
+            fog_color: self.reg32(0x358),
+            fog_offset: self.reg32(0x35C) & 0x7FFF,
+            fog_table: &self.regs[0x360..0x380],
         };
         raster::render(
             &self.gpu3d.list,
