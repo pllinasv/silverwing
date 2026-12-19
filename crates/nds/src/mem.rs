@@ -6,6 +6,7 @@ use crate::cart::Cart;
 use crate::chips::{Rtc, Spi};
 use crate::gpu3d::Gpu3d;
 use crate::hw::{Dma, Ipc, Irq, Math, Timer};
+use crate::sound::Sound;
 use crate::vram::{Region, Vram};
 use crate::wifi::Wifi;
 use crate::{bios, ARM7, ARM9, SCREEN_HEIGHT, SCREEN_WIDTH};
@@ -56,6 +57,7 @@ pub struct Shared {
     pub(crate) cart: Cart,
     pub(crate) spi: Spi,
     pub(crate) rtc: Rtc,
+    pub(crate) sound: Sound,
     /// Inside a BIOS wait for an interrupt.
     pub(crate) waiting: [bool; 2],
     pub(crate) dispstat: [u16; 2],
@@ -99,6 +101,7 @@ impl Shared {
             cart: Cart::new(rom),
             spi: Spi::new(),
             rtc: Rtc::default(),
+            sound: Sound::default(),
             waiting: [false; 2],
             dispstat: [0; 2],
             line: 0,
@@ -110,6 +113,8 @@ impl Shared {
             ],
             unknown_swi: None,
         };
+        // The sound output sits in the middle until a game says otherwise.
+        mem.regs[0x504..0x506].copy_from_slice(&0x200u16.to_le_bytes());
         mem.cp15.update();
         mem
     }

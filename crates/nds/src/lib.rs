@@ -14,6 +14,7 @@ mod hw;
 mod io;
 mod mem;
 mod ppu;
+mod sound;
 mod vram;
 mod wifi;
 
@@ -24,6 +25,7 @@ use ds_arm::{mode, Arch, Cpu};
 use ds_rom::Rom;
 
 pub use mem::Shared;
+pub use sound::SAMPLE_RATE;
 
 pub const SCREEN_WIDTH: usize = 256;
 pub const SCREEN_HEIGHT: usize = 192;
@@ -112,6 +114,12 @@ impl Nds {
             cpu.jump(entry);
         }
         Ok(nds)
+    }
+
+    /// The sound made since the last call: left and right samples one after the
+    /// other, [`SAMPLE_RATE`] of each a second.
+    pub fn take_audio(&mut self) -> Vec<i16> {
+        self.mem.sound.take()
     }
 
     /// Which buttons are held, using the bits in [`key`].
@@ -237,6 +245,7 @@ impl Nds {
             }
             self.mem.run_timers(slice);
             self.mem.run_card(slice);
+            self.mem.run_sound(slice);
         }
         true
     }

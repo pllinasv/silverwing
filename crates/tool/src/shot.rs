@@ -39,10 +39,13 @@ pub fn run(
         .ok()
         .and_then(|v| v.parse::<u32>().ok())
         .filter(|&n| n > 0);
+    // With SHOT_AUDIO, the sound is written as a WAVE file too.
+    let mut sound = Vec::new();
     for frame in 1..=frames {
         // Tap the buttons, so that menus see them pressed again and again.
         nds.set_keys(if frame % 40 < 4 { keys } else { 0 });
         nds.run_frame();
+        sound.extend(nds.take_audio());
         if every.is_some_and(|n| frame % n == 0) {
             save(&nds, &out.with_extension(format!("{frame}.png")))?;
         }
@@ -50,6 +53,11 @@ pub fn run(
     let seconds = started.elapsed().as_secs_f64();
 
     save(&nds, out)?;
+    if let Some(path) = std::env::var_os("SHOT_AUDIO") {
+        std::fs::write(path, wave(&sound))?;
+        let loud = sound.iter().map(|&s| i32::from(s).abs()).max().unwrap_or(0);
+        println!("{} sound samples, loudest {loud}", sound.len() / 2);
+    }
 
     println!(
         "{frames} frames in {seconds:.2} s ({:.0} per second)",
@@ -67,6 +75,26 @@ pub fn run(
         println!("missing BIOS function {number:#X} on processor {c}");
     }
     Ok(())
+}
+
+/// Stereo 16 bit samples as a WAVE file.
+fn wave(samples: &[i16]) -> Vec<u8> {
+    let bytes = (samples.len() * 2) as u32;
+    let rate = ds_nds::SAMPLE_RATE;
+    let mut out = Vec::with_capacity(44 + bytes as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + bytes).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    // Plain samples, two channels, and the sizes that follow from them.
+    out.extend_from_slice(&[1, 0, 2, 0]);
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 4).to_le_bytes());
+    out.extend_from_slice(&[4, 0, 16, 0]);
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&bytes.to_le_bytes());
+    out.extend(samples.iter().flat_map(|s| s.to_le_bytes()));
+    out
 }
 
 fn save(nds: &Nds, path: &Path) -> std::io::Result<()> {

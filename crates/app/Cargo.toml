@@ -6,6 +6,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cpal = "0.18.2"
 ds-arm = { path = "../arm" }
 ds-nds = { path = "../nds" }
 ds-rom = { path = "../rom" }

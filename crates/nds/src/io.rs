@@ -46,6 +46,16 @@ impl Shared {
                 u32::from(xy | 0x3C | pen_up) << 16
             }
             0x400..=0x6FF if c == ARM9 => self.read_3d(offset),
+            0x400..=0x50F if c == ARM7 => {
+                let word = self.reg32(offset as usize);
+                // The busy bit of a channel is the channel's own.
+                let channel = (offset as usize - 0x400) / 16;
+                if offset < 0x500 && offset.is_multiple_of(16) && !self.sound.busy(channel) {
+                    word & !(1 << 31)
+                } else {
+                    word
+                }
+            }
             0x138 if c == ARM7 => self.rtc.read().into(),
             // Wireless, 16 bits at a time; only the halves asked for are read.
             0x80_0000..=0x80_FFFF if c == ARM7 => {
@@ -113,6 +123,18 @@ impl Shared {
                 self.timers[c][(offset as usize - 0x100) / 4].write(value, mask);
             }
             0x400..=0x6FF if c == ARM9 => self.write_3d(offset, value, mask),
+            0x400..=0x51F if c == ARM7 => {
+                self.store(offset as usize, value, mask);
+                if offset < 0x500 && offset.is_multiple_of(16) {
+                    let channel = (offset as usize - 0x400) / 16;
+                    let started = self.reg32(offset as usize) & 1 << 31 != 0;
+                    if started && !self.sound.busy(channel) {
+                        self.start_channel(channel);
+                    } else if !started {
+                        self.sound.stop(channel);
+                    }
+                }
+            }
             0x80_0000..=0x80_FFFF if c == ARM7 => {
                 if mask & 0xFFFF != 0 {
                     self.wifi.write(offset, value as u16);

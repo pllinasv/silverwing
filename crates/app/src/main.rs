@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod art;
+mod audio;
 mod cheats;
 mod debugger;
 mod dex;
@@ -69,6 +70,8 @@ struct App {
     frames: u32,
     counted_from: Instant,
     rate: f32,
+    /// The speakers, or why there are none.
+    audio: Result<audio::Audio, String>,
 }
 
 /// The game given on the command line, or the first `.nds` file in the folder.
@@ -136,6 +139,7 @@ impl App {
             frames: 0,
             counted_from: Instant::now(),
             rate: 0.0,
+            audio: audio::Audio::open(),
         };
         app.load();
         app.open_cheats();
@@ -270,6 +274,10 @@ impl App {
             let now = Instant::now();
             if now >= self.next_frame {
                 nds.run_frame();
+                let sound = nds.take_audio();
+                if let Ok(audio) = &self.audio {
+                    audio.push(sound);
+                }
                 self.frames += 1;
                 // Never try to catch up after falling behind.
                 self.next_frame = (self.next_frame + FRAME).max(now);
@@ -281,6 +289,9 @@ impl App {
                 }
             }
             ctx.request_repaint_after(self.next_frame.saturating_duration_since(Instant::now()));
+        } else if let Ok(audio) = &self.audio {
+            // A pause is quiet.
+            audio.clear();
         }
         let counted = self.counted_from.elapsed();
         if counted >= Duration::from_secs(1) {
@@ -314,6 +325,23 @@ impl App {
         ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
     }
 
+    fn sound_controls(&mut self, ui: &mut egui::Ui) {
+        match &mut self.audio {
+            Ok(audio) => {
+                let label = if audio.muted { "Unmute" } else { "Mute" };
+                if ui.button(label).clicked() {
+                    audio.muted = !audio.muted;
+                }
+                ui.add(egui::Slider::new(&mut audio.volume, 0.0..=1.0).show_value(false))
+                    .on_hover_text("Volume");
+                audio.update();
+            }
+            Err(error) => {
+                ui.label("No sound").on_hover_text(error.as_str());
+            }
+        }
+    }
+
     fn toolbar(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             let label = if self.running { "Pause" } else { "Run" };
@@ -333,6 +361,7 @@ impl App {
             }
             self.view.menu(ui);
             self.keys.button(ui);
+            self.sound_controls(ui);
             ui.separator();
             ui.checkbox(&mut self.debug, "Debug mode");
             if self.running {
